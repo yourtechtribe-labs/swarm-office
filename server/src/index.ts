@@ -2,6 +2,8 @@ import config, { listen } from '@colyseus/tools';
 import cors from 'cors';
 import type { Request, Response } from 'express';
 import { OfficeRoom } from './rooms/OfficeRoom';
+import { workWsRoot } from './rooms/workspacePaths';
+import { makeSiteHandler } from './web/siteHandler';
 
 // Load server-side config (the optional M.IA gateway — F2b) from a local .env, the
 // zero-dependency Node 22 way (`process.loadEnvFile`, no `dotenv` package). The file
@@ -50,6 +52,12 @@ listen(
       app.get('/health', (_req: Request, res: Response) => {
         res.json({ ok: true });
       });
+      // F8 — serve each zone's workspace as a static site (the office PC's Browser).
+      // use() STRIPS the '/ws' mount prefix, so the handler sees '/<zone>/<path>'.
+      // The handler is plain-node (probeable without express) and owns the whole
+      // security policy: zone allow-list, containment, CSP sandbox, size cap.
+      // (Prod note, SPEC §6: behind Traefik this route can move to the proxy later.)
+      app.use('/ws', makeSiteHandler(workWsRoot));
     },
 
     beforeListen: () => {

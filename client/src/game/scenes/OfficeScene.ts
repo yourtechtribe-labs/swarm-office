@@ -1,4 +1,4 @@
-import { Scene, Physics, Input, type Types } from 'phaser';
+import { Scene, Physics, Input, type GameObjects, type Types } from 'phaser';
 import { EventBus, type SwarmEvents } from '../EventBus';
 import {
   connectToOffice,
@@ -17,6 +17,9 @@ const WORLD_H = 1200;
 const SPEED = 220;
 /** Voice proximity radius (px): a peer is audible only within this AND same zone. */
 const VOICE_RADIUS = 200;
+/** F8 — how close (px) the player must be to a zone's PC for the "usar el PC" affordance.
+ *  Smaller than VOICE_RADIUS on purpose: using a computer is an at-the-desk action. */
+const PC_RADIUS = 90;
 
 type DirKeys = Record<'up' | 'down' | 'left' | 'right', Input.Keyboard.Key>;
 
@@ -69,6 +72,14 @@ export class OfficeScene extends Scene {
   private localStream?: MediaStream;
   /** True after the user joined voice (unlocks mic capture + audio autoplay). */
   private hasJoinedVoice = false;
+  /** F8 — one PC per zone (position + which zone's workspace it opens), built when the
+   *  zone geometry arrives. Data-driven from ZONES: a new zone gets a PC for free. */
+  private pcs: { zoneId: string; x: number; y: number }[] = [];
+  /** F8 — the floating "E — usar el PC" affordance; ONE text object repositioned over
+   *  whichever PC is in range (only one can be, radii don't overlap), hidden otherwise. */
+  private pcHint?: GameObjects.Text;
+  /** F8 — the interact key. Same suspended-keyboard rail as WASD: chat focus disables it. */
+  private keyE!: Input.Keyboard.Key;
 
   constructor() {
     super('OfficeScene');
@@ -112,6 +123,10 @@ export class OfficeScene extends Scene {
       left: kb.addKey('A'),
       right: kb.addKey('D'),
     };
+    // F8 — the PC interact key. addKey registers it on the SAME keyboard plugin as WASD,
+    // so the chat-focus suspension (kb.enabled=false + disableGlobalCapture) covers it
+    // with zero extra code — typing an "e" into chat can never open the desktop.
+    this.keyE = kb.addKey('E');
 
     // Tell any React listeners the scene is live and safe to drive/inspect.
     EventBus.emit('current-scene-ready', this);
@@ -337,7 +352,30 @@ export class OfficeScene extends Scene {
       this.add
         .text(z.x + 10, z.y + 8, z.name, { fontSize: '20px', color: '#e6edf3' })
         .setDepth(2);
+
+      // F8 — this zone's PC: a piece of furniture in the world. Placed in the zone's
+      // top-RIGHT corner (the name label owns the top-left) with an inset that keeps it
+      // clearly inside the rect — which matters beyond looks: to press E you must stand
+      // next to it, i.e. INSIDE the zone, which is exactly the zone the server resolves
+      // for ws-list/ws-read (the existing proxy needs no new "which zone" message).
+      const pcX = z.x + z.w - 36;
+      const pcY = z.y + 40;
+      this.add.text(pcX, pcY, '🖥️', { fontSize: '28px' }).setOrigin(0.5).setDepth(2);
+      this.pcs.push({ zoneId: z.id, x: pcX, y: pcY });
     }
+
+    // The one floating affordance, created lazily with the first zones push and
+    // repositioned per frame over whichever PC is in range (see update step 8).
+    this.pcHint ??= this.add
+      .text(0, 0, 'E — usar el PC', {
+        fontSize: '14px',
+        color: '#e6edf3',
+        backgroundColor: '#1b2330',
+        padding: { x: 8, y: 4 },
+      })
+      .setOrigin(0.5, 1)
+      .setDepth(11)
+      .setVisible(false);
 
     // Zones arrive asynchronously, possibly AFTER the player has spawned and is
     // standing still. The per-frame zone check (update step 5) only runs on
@@ -462,6 +500,23 @@ export class OfficeScene extends Scene {
           peer.setAudible(audible);
         }
       }
+    }
+
+    // 8) PC PROXIMITY (F8): same distance idiom as the voice gate, but for a world
+    // OBJECT. At most one PC can be in range (per-zone PCs sit far apart relative to
+    // PC_RADIUS), so a single find + a single repositioned hint suffice. JustDown is
+    // EDGE-triggered — true only on the frame the key went down — so one press opens
+    // the desktop exactly once (.isDown would re-fire ~60×/s while held). While chat
+    // is focused the whole keyboard plugin is disabled, so E can't fire mid-typing;
+    // the !typing guard additionally covers an isDown frozen at focus time (same
+    // defense-in-depth as step 1's movement keys).
+    const near = this.pcs.find((pc) => Math.hypot(pc.x - this.player.x, pc.y - this.player.y) < PC_RADIUS);
+    if (this.pcHint) {
+      if (near) this.pcHint.setPosition(near.x, near.y - 22).setVisible(true);
+      else this.pcHint.setVisible(false);
+    }
+    if (near && !typing && Input.Keyboard.JustDown(this.keyE)) {
+      EventBus.emit('pc-open', { zone: near.zoneId });
     }
   }
 }

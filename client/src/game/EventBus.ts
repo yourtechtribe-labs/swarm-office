@@ -85,6 +85,9 @@ export interface SwarmEvents {
   'ws-file': (msg: { path: string; content: string; truncated: boolean } | { error: string }) => void;
   /** scene → React: a work turn changed files in a zone → the panel should re-list. */
   'ws-changed': (msg: { zone: string }) => void;
+  /** F8 — scene → React: the player pressed E next to a zone's PC. `zone` is that PC's
+   *  zone id; the desktop popup opens on it (Browser iframe = /ws/<zone>/, Files = ws-* bus). */
+  'pc-open': (msg: { zone: string }) => void;
 }
 
 /** A typed view over Phaser's EventEmitter, constrained to `SwarmEvents`. */

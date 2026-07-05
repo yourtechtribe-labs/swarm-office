@@ -52,8 +52,10 @@ export type ZoneView = {
 export type OfficeRoom = Room<OfficeStateView>;
 
 // Server endpoint. Defaults to the local dev server; overridable per environment
-// via a Vite env var (ADR-022 environments come later).
-const SERVER_URL = import.meta.env.VITE_SERVER_URL ?? 'http://localhost:2567';
+// via a Vite env var (ADR-022 environments come later). Exported since F8: the office
+// PC's Browser iframe loads static content from the same server over plain HTTP
+// (`${SERVER_URL}/ws/<zone>/`), so the base must be shared, not duplicated.
+export const SERVER_URL = import.meta.env.VITE_SERVER_URL ?? 'http://localhost:2567';
 
 /**
  * Join the shared office (or create it if it's the first client).
