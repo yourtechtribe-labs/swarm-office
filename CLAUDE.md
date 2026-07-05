@@ -69,7 +69,26 @@ replies, shown with a name label; NPCs get NO VoicePeer (voice mesh stays human-
 F2b wired the reply to a real **OpenAI-compatible LLM gateway** (`server/src/rooms/
 miaGateway.ts`, `node:https`, env-config in `server/.env`, scripted fallback when
 unset/on error). The gateway key is **server-side only**. Spec: `docs/specs/F2-ai-npcs.md`.
-**Next: F3** scale (SFU + TURN + video); deferred F2.x = NPC voice, multiple personas.
+
+**F4 — multi-agent NPCs (done):** roster-as-data, `ConversationManager` runs seeded
+rounds (round-robin, PASS-consensus, runaway backstop) + tool-calling (move/yield_turn).
+Spec: `docs/specs/F4-multi-agent-npcs.md`.
+
+**F5 — work turns (done):** `do_work` delegates real work to the **predicta-harness**
+work service (sandboxed ReAct loop) writing files into a per-zone workspace
+(`WORK_WS_ROOT`, default `os.tmpdir()/office-ws`); configurable `RUNAWAY_CAP` (0 =
+unlimited) made safe by the no-progress backstop. Spec: `docs/specs/F5/`.
+
+**F6 — workspace explorer (done):** read-only tree + Markdown viewer of the zone
+workspace, office proxies the harness (`ws-list`/`ws-read` + `ws-changed` push).
+Spec: `docs/specs/F6-workspace-explorer/`.
+
+**F7 — agent teams (in progress):** roles as data (`lead`/`worker`/`critic` on the
+roster) + stigmergy: each live turn gets a fresh workspace snapshot (file list +
+`PLAN.md`) injected as context; coordination happens through artifacts, watchable
+live in the F6 explorer. Spec: `docs/specs/F7-agent-teams/`.
+**Next:** F3 scale (SFU + TURN + video); deferred F2.x = NPC voice; ideas backlog in
+`docs/ROADMAP-IDEAS.md` (memory/reflection, office-as-MCP, emergent-society metrics).
 
 **Gateway env (F2b):** `MIA_GATEWAY_URL/_AUTH/_MODEL/_INSECURE_TLS` in `server/.env`
 (gitignored; see `.env.example`). Current target = UAB DCC `lis-2.uab.cat` vLLM
