@@ -82,8 +82,22 @@ necesaria para anti-cheat) se difiere a F3.
   **distancia dentro de la zona** (F1b, WebRTC **P2P mesh**, audio-only, ≤5 — sin
   LiveKit; signaling sobre Colyseus, perfect negotiation). Vídeo, TURN (cross-NAT) y
   escala SFU → F1.x/F3. Spec: `docs/specs/F1-proximity-comms.md`.
-- **F2 — Agentes IA como NPCs**: hook al gateway M.IA; un agente Predicta aparece y conversa.
-- **F3 — Escala y producto**: interest management (AOI), editor de mapas Tiled, OIDC/members area.
+- **F2 — Agentes IA como NPCs (HECHO)**: un NPC ("M.IA") es una entrada normal de `players`
+  (`isNpc=true`) que el servidor spawnea y pasea; oye el chat de su zona y responde. F2b lo
+  conectó a un gateway LLM OpenAI-compatible (`server/src/rooms/miaGateway.ts`, key solo
+  server-side, fallback scriptado sin red). Spec: `docs/specs/F2-ai-npcs.md`.
+- **F4 — NPCs multi-agente (HECHO)**: varios NPCs conversan entre sí y usan tool-calling
+  (p. ej. moverse) vía el protocolo de turnos del `ConversationManager`.
+  Spec: `docs/specs/F4-multi-agent-npcs.md`. (F3 se saltó en orden: escala va después.)
+- **F5 — Work turns (HECHO)**: `do_work` delega trabajo real al harness (`predicta-harness`);
+  los agentes escriben ficheros en un workspace por zona, con cap de turnos configurable
+  (`RUNAWAY_CAP`) y backstop anti-bucle sin progreso. Spec: `docs/specs/F5/`.
+- **F6 — Workspace explorer (HECHO)**: panel read-only (árbol + visor Markdown) que muestra
+  en vivo los ficheros que construyen los agentes; el office hace de proxy al harness
+  (`ws-list`/`ws-read` + push `ws-changed`). Spec: `docs/specs/F6-workspace-explorer/`.
+- **F3 — Escala y producto**: interest management (AOI), SFU + TURN + vídeo, editor de mapas
+  Tiled, OIDC/members area.
+- **F2.x diferidos**: voz para NPCs, múltiples personas/roles.
 
 ## 6. Despliegue (más adelante, NO ahora)
 
