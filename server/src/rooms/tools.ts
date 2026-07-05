@@ -91,10 +91,15 @@ export const TOOL_DEFS: ToolDef[] = [
     type: 'function',
     function: {
       name: DO_WORK,
+      // F8 — the tool card also TEACHES the capability (the F4b move-enum lesson): the
+      // agents must KNOW the PC exists to aim work at it ("cread una web" → index.html).
       description:
         'Realiza una tarea de trabajo REAL en el espacio compartido: escribir y ejecutar ' +
         'código, generar ficheros, calcular resultados. Úsalo cuando el equipo haya decidido ' +
-        'algo que hay que HACER de verdad, no solo hablarlo. Indica el OBJETIVO en una frase.',
+        'algo que hay que HACER de verdad, no solo hablarlo. Indica el OBJETIVO en una frase. ' +
+        'Los humanos ven el workspace en el PC de la oficina: los documentos en su app ' +
+        'Archivos, y si creáis un index.html (con css/js en rutas RELATIVAS) se muestra ' +
+        'renderizado como página web en su Navegador.',
       parameters: {
         type: 'object',
         properties: { goal: { type: 'string', description: 'qué hay que conseguir, en una frase' } },

@@ -83,10 +83,16 @@ unlimited) made safe by the no-progress backstop. Spec: `docs/specs/F5/`.
 workspace, office proxies the harness (`ws-list`/`ws-read` + `ws-changed` push).
 Spec: `docs/specs/F6-workspace-explorer/`.
 
-**F7 — agent teams (in progress):** roles as data (`lead`/`worker`/`critic` on the
-roster) + stigmergy: each live turn gets a fresh workspace snapshot (file list +
+**F7 — agent teams (done, live-E2E validated):** roles as data (`lead`/`worker`/`critic`
+on the roster) + stigmergy: each live turn gets a fresh workspace snapshot (file list +
 `PLAN.md`) injected as context; coordination happens through artifacts, watchable
 live in the F6 explorer. Spec: `docs/specs/F7-agent-teams/`.
+
+**F8 — the office PC (in progress):** the office serves each zone's workspace as a
+static site (`/ws/<zone>/`, CSP `sandbox` — agent HTML is untrusted) and every zone
+has a PC in the world: walk close + press E → a desktop popup with apps (🌐 Navegador
+= sandboxed iframe of the agents' `index.html`; 📁 Archivos = the F6 pipeline). The
+agents are TAUGHT the PC exists via the `do_work` tool card. Spec: `docs/specs/F8-office-pc/`.
 **Next:** F3 scale (SFU + TURN + video); deferred F2.x = NPC voice; ideas backlog in
 `docs/ROADMAP-IDEAS.md` (memory/reflection, office-as-MCP, emergent-society metrics).
 

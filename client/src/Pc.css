@@ -1,0 +1,244 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   Pc — the office PC's desktop popup (F8). Mirrors the wsmodal (Files.css) look
+   so every popup in the office reads as one family; the extra structure here is
+   the desktop chrome: title bar + app dock (left) + app window (right).
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* Full-screen dimmer; clicking it closes (the screen stops propagation). */
+.pc {
+  position: fixed;
+  inset: 0;
+  background: rgba(6, 10, 16, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 40; /* above HUD + the top-bar menus, same layer family as wsmodal */
+}
+
+/* The monitor. A fixed aspect-ish box that scales with the viewport. */
+.pc__screen {
+  width: min(960px, 92vw);
+  height: min(640px, 86vh);
+  display: flex;
+  flex-direction: column;
+  background: #0f1520;
+  border: 1px solid #2c3a4f;
+  border-radius: 10px;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+/* Title bar */
+.pc__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #16202e;
+  border-bottom: 1px solid #2c3a4f;
+  color: #e6edf3;
+  font: 600 14px/1.2 system-ui, sans-serif;
+}
+.pc__title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pc__reload,
+.pc__close {
+  background: none;
+  border: none;
+  color: #9fb0c3;
+  font-size: 16px;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.pc__reload:hover,
+.pc__close:hover {
+  background: #24344a;
+  color: #e6edf3;
+}
+
+/* Body = dock (left) + app window (right) */
+.pc__body {
+  flex: 1;
+  display: flex;
+  min-height: 0; /* lets the window scroll instead of overflowing the screen */
+}
+.pc__dock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 8px;
+  background: #121a27;
+  border-right: 1px solid #2c3a4f;
+}
+.pc__app {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 76px;
+  padding: 8px 4px;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: #9fb0c3;
+  cursor: pointer;
+  font: 11px/1.2 system-ui, sans-serif;
+}
+.pc__app:hover {
+  background: #1b2738;
+  color: #e6edf3;
+}
+.pc__app--active {
+  background: #1e2c40;
+  border-color: #35507a;
+  color: #e6edf3;
+}
+.pc__appicon {
+  font-size: 22px;
+}
+
+/* The app window */
+.pc__window {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  background: #0b111b;
+}
+.pc__iframe {
+  flex: 1;
+  border: 0;
+  background: #fff; /* agent pages usually assume a light default canvas */
+}
+.pc__loading,
+.pc__empty {
+  margin: auto;
+  color: #77879c;
+  font: 14px/1.6 system-ui, sans-serif;
+  text-align: center;
+  padding: 24px;
+}
+.pc__error {
+  margin: 16px;
+  color: #ffb4a3;
+  font: 13px/1.4 system-ui, sans-serif;
+}
+
+/* Archivos app */
+.pc__files {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+.pc__list {
+  list-style: none;
+  margin: 0;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pc__file {
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  color: #cfe3ff;
+  font: 13px/1.6 ui-monospace, monospace;
+  padding: 6px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.pc__file:hover {
+  background: #1b2738;
+}
+.pc__doc {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.pc__dochead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #2c3a4f;
+}
+.pc__back {
+  background: none;
+  border: 1px solid #2c3a4f;
+  border-radius: 6px;
+  color: #9fb0c3;
+  font: 12px/1 system-ui, sans-serif;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+.pc__back:hover {
+  background: #1b2738;
+  color: #e6edf3;
+}
+.pc__docname {
+  flex: 1;
+  color: #e6edf3;
+  font: 600 13px/1.2 ui-monospace, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pc__trunc {
+  color: #f0b429;
+  font: 11px/1 system-ui, sans-serif;
+}
+
+/* Document body — same rendering family as the wsmodal viewer */
+.pc__pre {
+  flex: 1;
+  margin: 0;
+  padding: 14px;
+  overflow: auto;
+  color: #d5e2f2;
+  font: 12.5px/1.55 ui-monospace, monospace;
+  white-space: pre-wrap;
+}
+.pc__md {
+  flex: 1;
+  overflow: auto;
+  padding: 14px 18px;
+  color: #d5e2f2;
+  font: 14px/1.6 system-ui, sans-serif;
+}
+.pc__md h1,
+.pc__md h2,
+.pc__md h3 {
+  color: #e6edf3;
+  border-bottom: 1px solid #2c3a4f;
+  padding-bottom: 4px;
+}
+.pc__md code {
+  background: #1b2738;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font: 12px/1.4 ui-monospace, monospace;
+}
+.pc__md pre {
+  background: #101724;
+  padding: 10px;
+  border-radius: 8px;
+  overflow: auto;
+}
+.pc__md table {
+  border-collapse: collapse;
+}
+.pc__md th,
+.pc__md td {
+  border: 1px solid #2c3a4f;
+  padding: 5px 9px;
+}

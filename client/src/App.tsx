@@ -5,6 +5,7 @@ import { Chat } from './Chat';
 import { VoiceControls } from './VoiceControls';
 import { ServerLog } from './ServerLog';
 import { Files } from './Files';
+import { Pc } from './Pc';
 import './App.css';
 
 /**
@@ -63,6 +64,8 @@ function App() {
       <Chat />
       <ServerLog />
       <Files />
+      {/* F8 — the office PC's desktop; opens on the scene's 'pc-open' (E next to a PC). */}
+      <Pc />
     </div>
   );
 }

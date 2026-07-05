@@ -95,10 +95,15 @@ necesaria para anti-cheat) se difiere a F3.
 - **F6 — Workspace explorer (HECHO)**: panel read-only (árbol + visor Markdown) que muestra
   en vivo los ficheros que construyen los agentes; el office hace de proxy al harness
   (`ws-list`/`ws-read` + push `ws-changed`). Spec: `docs/specs/F6-workspace-explorer/`.
-- **F7 — Equipos de agentes (EN CURSO)**: roles como datos (`lead`/`worker`/`critic`) +
-  estigmergia: cada turno live recibe un snapshot fresco del workspace (ficheros + `PLAN.md`)
-  como contexto; la coordinación pasa por artefactos y se ve en vivo en el explorer F6.
-  Spec: `docs/specs/F7-agent-teams/`. Backlog de ideas: `docs/ROADMAP-IDEAS.md`.
+- **F7 — Equipos de agentes (HECHO, E2E live validado)**: roles como datos (`lead`/`worker`/
+  `critic`) + estigmergia: cada turno live recibe un snapshot fresco del workspace (ficheros +
+  `PLAN.md`) como contexto; la coordinación pasa por artefactos y se ve en vivo en el explorer
+  F6. Spec: `docs/specs/F7-agent-teams/`. Backlog de ideas: `docs/ROADMAP-IDEAS.md`.
+- **F8 — El PC de la oficina (EN CURSO)**: el office sirve el workspace de cada zona como
+  sitio estático (`/ws/<zona>/`, CSP sandbox — contenido de agentes = no confiable) y cada
+  zona tiene un PC en el mapa: acercarse + tecla E abre un escritorio con apps (🌐 Navegador
+  = iframe del index.html de los agentes; 📁 Archivos = el pipeline F6). Los agentes SABEN
+  que el PC existe (tool card de `do_work`). Spec: `docs/specs/F8-office-pc/`.
 - **F3 — Escala y producto**: interest management (AOI), SFU + TURN + vídeo, editor de mapas
   Tiled, OIDC/members area.
 - **F2.x diferidos**: voz para NPCs, múltiples personas/roles.
