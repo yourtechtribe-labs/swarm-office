@@ -134,6 +134,15 @@ type ManagerOpts = {
    *  snapshot is fetched or injected and rounds behave exactly as F5 (AC-5). The office
    *  wires it to the F6 workspaceClient; the probe stubs it. */
   readWorkspace?: (zone: string) => Promise<WorkspaceSnapshot>;
+  /** F9: the office's WORK zone — where do_work writes (the shared repo), what the F7
+   *  snapshot reads, and where the working agent's body physically walks during a work
+   *  turn. Default 'desks'. The ROUND's zone (chat delivery, quorum) is independent: you
+   *  discuss where you are, you work at the desks — like a real office. */
+  workZone?: string;
+  /** F9: called when a round has FULLY settled (any exit path — consensus, stop, backstop,
+   *  error). The Autopilot hooks this to re-arm its cooldown; injected as a callback so the
+   *  manager stays autonomy-agnostic (it doesn't know the autopilot exists). */
+  onRoundSettled?: () => void;
 };
 
 /** Tolerant pass-sentinel detection. The model signals "nothing to add" two ways that we
@@ -246,6 +255,10 @@ export class ConversationManager {
   private readonly onWorkspaceChanged?: (zone: string) => void;
   /** F7 — the snapshot reader (read-side of stigmergy); absent ⇒ no context injected. */
   private readonly readWorkspace?: (zone: string) => Promise<WorkspaceSnapshot>;
+  /** F9 — the office's work zone (shared repo + where working bodies go). */
+  private readonly workZone: string;
+  /** F9 — settled-round hook (the autopilot's re-arm signal). */
+  private readonly onRoundSettled?: () => void;
   /** Abort handle for an in-flight work turn (so a human STOP tears it down). */
   private workAbort?: AbortController;
 
@@ -279,6 +292,8 @@ export class ConversationManager {
     this.zoneWorkspace = opts.zoneWorkspace ?? ((zone) => `/tmp/office-ws/${zone}`);
     this.onWorkspaceChanged = opts.onWorkspaceChanged;
     this.readWorkspace = opts.readWorkspace;
+    this.workZone = opts.workZone ?? 'desks';
+    this.onRoundSettled = opts.onRoundSettled;
     // Pick the turn source ONCE: an explicit override (probe/test) wins; otherwise the
     // live gateway if it's configured, else the scripted fallback (off-VPN runtime).
     this.engine =
@@ -348,6 +363,9 @@ export class ConversationManager {
         this.returnParticipantsHome();
         this.running = false;
         this.roundPromise = null;
+        // F9 — notify AFTER the state reset, so a listener that reads isRunning (the
+        // autopilot deciding whether to re-arm) sees the round as truly over.
+        this.onRoundSettled?.();
       });
   }
 
@@ -510,7 +528,9 @@ export class ConversationManager {
   private async fetchTurnContext(): Promise<string | null> {
     if (!this.readWorkspace) return null;
     try {
-      return renderSnapshot(await this.readWorkspace(this.zone));
+      // F9 — the board is the OFFICE repo (work zone), not the conversation's zone: the
+      // team discusses in the lobby but the artifacts live at the desks.
+      return renderSnapshot(await this.readWorkspace(this.workZone));
     } catch (err) {
       this.log('warn', `⚠️ snapshot del workspace falló: ${(err as Error).message}`);
       return SNAPSHOT_UNAVAILABLE;
@@ -530,34 +550,47 @@ export class ConversationManager {
       this.broadcastChat(this.zone, agent.key, 'Quería ponerme a trabajar, pero no hay servicio de trabajo configurado.');
       return;
     }
-    this.workAbort = new AbortController();
-    const res = await this.workClient(
-      { agentKey: agent.key, goal, workspace: this.zoneWorkspace(this.zone), model: this.workModel },
-      (e) => {
-        if (e.kind === 'tool') this.log('info', `   🔧 ${e.name}: ${e.output.replace(/\s+/g, ' ').slice(0, 120)}`);
-        else if (e.kind === 'error') this.log('warn', `   ⚠️ trabajo: ${e.message}`);
-      },
-      this.workAbort.signal,
-    );
-    this.workAbort = undefined;
+    // F9 — CHOREOGRAPHY: working happens AT THE DESKS. The body walks to the work zone
+    // for the duration of the harness loop (everyone SEES who is at work — the office
+    // reads like an office), and ALWAYS walks back to the conversation afterwards (the
+    // finally covers degrade/abort paths, so a failed work turn can't strand the body).
+    // Purely visual: chat delivery stays keyed to the ROUND's zone via broadcastChat.
+    const body = this.bodies.get(agent.key);
+    body?.moveToZone(this.workZone);
+    try {
+      this.workAbort = new AbortController();
+      const res = await this.workClient(
+        // F9 — work writes to the OFFICE repo (work-zone workspace), wherever the round
+        // was seeded: one team, one shared drive, and the desks PCs always show the build.
+        { agentKey: agent.key, goal, workspace: this.zoneWorkspace(this.workZone), model: this.workModel },
+        (e) => {
+          if (e.kind === 'tool') this.log('info', `   🔧 ${e.name}: ${e.output.replace(/\s+/g, ' ').slice(0, 120)}`);
+          else if (e.kind === 'error') this.log('warn', `   ⚠️ trabajo: ${e.message}`);
+        },
+        this.workAbort.signal,
+      );
+      this.workAbort = undefined;
 
-    if (!res) {
-      // Transport failure / aborted / no result → degrade, keep the round alive (R6).
-      this.broadcastChat(this.zone, agent.key, 'No he podido completar el trabajo ahora mismo.');
-      return;
+      if (!res) {
+        // Transport failure / aborted / no result → degrade, keep the round alive (R6).
+        this.broadcastChat(this.zone, agent.key, 'No he podido completar el trabajo ahora mismo.');
+        return;
+      }
+      let line = res.summary.trim();
+      // STRUCTURED signal (not text-grepping): if the work hit the step cap (didn't finish)
+      // or produced no summary, surface a graceful line that still shows any files produced.
+      if (res.stopReason === 'max_steps' || !line) {
+        const files = res.files.length ? ` (ficheros: ${res.files.join(', ')})` : '';
+        line = `He avanzado en la tarea${files}, pero no la he terminado del todo.`;
+      }
+      this.transcript.push({ from: agent.key, name: agent.name, text: line });
+      this.broadcastChat(this.zone, agent.key, line);
+      // F6 — the work turn wrote/edited files in the office repo; nudge clients to refresh
+      // the explorer tree (push beats polling: we know exactly when it changed).
+      this.onWorkspaceChanged?.(this.workZone);
+    } finally {
+      body?.moveToZone(this.zone); // back to the conversation, whatever happened
     }
-    let line = res.summary.trim();
-    // STRUCTURED signal (not text-grepping): if the work hit the step cap (didn't finish)
-    // or produced no summary, surface a graceful line that still shows any files produced.
-    if (res.stopReason === 'max_steps' || !line) {
-      const files = res.files.length ? ` (ficheros: ${res.files.join(', ')})` : '';
-      line = `He avanzado en la tarea${files}, pero no la he terminado del todo.`;
-    }
-    this.transcript.push({ from: agent.key, name: agent.name, text: line });
-    this.broadcastChat(this.zone, agent.key, line);
-    // F6 — the work turn wrote/edited files in this zone's workspace; nudge clients to
-    // refresh the explorer tree (push beats polling: we know exactly when it changed).
-    this.onWorkspaceChanged?.(this.zone);
   }
 
   /** LIVE turn: the gateway IS the brain. System = persona + the turn/conclusion

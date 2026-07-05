@@ -47,6 +47,8 @@ export type ZoneView = {
   w: number;
   h: number;
   color: number;
+  /** F9 — this zone's PC workstations (world coords), server-decided data. */
+  pcs: { x: number; y: number }[];
 };
 
 export type OfficeRoom = Room<OfficeStateView>;

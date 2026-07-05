@@ -58,7 +58,9 @@ export interface SwarmEvents {
    * starts/re-seeds a round, `/stop` halts it. The scene relays it to the server's
    * `agent-cmd` message, where the ConversationManager (and server-side validation) live.
    */
-  'agent-command': (cmd: { kind: 'seed'; topic: string } | { kind: 'stop' }) => void;
+  'agent-command': (
+    cmd: { kind: 'seed'; topic: string } | { kind: 'stop' } | { kind: 'auto'; on: boolean },
+  ) => void;
   /**
    * scene → React: a chat line arrived (self = our own message, echoed back).
    * `name` is the author's display name resolved from synced state when available

@@ -68,7 +68,9 @@ async function scenarioSuccess(): Promise<void> {
 
   assert(calls === 1, `harness called once, got ${calls}`);
   assert(lastReq!.goal === GOAL, 'the agent-decided goal is forwarded');
-  assert(lastReq!.workspace === '/tmp/ws/lobby', 'the zone workspace is forwarded');
+  // F9 changed WHERE work writes: the OFFICE repo (the work zone's workspace, default
+  // 'desks'), not the round's zone — one team, one shared drive (see F9 SPEC §2).
+  assert(lastReq!.workspace === '/tmp/ws/desks', 'the OFFICE repo (work-zone workspace) is forwarded');
   assert(lastReq!.model === 'vllm/test', 'the work model is forwarded');
   assert(lines.some((l) => l.text.startsWith('Hecho: fib.py')), 'the work summary becomes the agent line');
   assert(logs.some((t) => /🛠/.test(t)), 'work start is logged');
