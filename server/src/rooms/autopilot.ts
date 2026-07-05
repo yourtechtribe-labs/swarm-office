@@ -48,7 +48,9 @@ export type AutopilotOpts = {
   enabled?: boolean;
   /** Idle time between a round settling and the next auto-seed. Default 60 s. */
   cooldownMs?: number;
-  /** Auto-seeded rounds allowed per enablement. Default 8. */
+  /** Auto-seeded rounds allowed per enablement. Default 25 — high enough for a long
+   *  unattended work session, low enough that a forgotten office stops on its own; tune
+   *  per deployment with AUTOPILOT_MAX_ROUNDS. */
   maxRounds?: number;
 };
 
@@ -76,7 +78,7 @@ export class Autopilot {
     this.seedZone = opts.seedZone;
     this.enabled = opts.enabled ?? false;
     this.cooldownMs = opts.cooldownMs ?? 60_000;
-    this.maxRounds = opts.maxRounds ?? 8;
+    this.maxRounds = opts.maxRounds ?? 25;
     if (this.enabled) {
       this.log('info', `🤖⚙️ AUTO: autonomía activada al arrancar (cooldown ${this.cooldownMs / 1000}s, cap ${this.maxRounds} rondas)`);
       this.arm();

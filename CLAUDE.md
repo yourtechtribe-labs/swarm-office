@@ -94,13 +94,13 @@ in the world: walk close + press E → a desktop popup with apps (🌐 Navegador
 = sandboxed iframe of the agents' `index.html`; 📁 Archivos = the F6 pipeline). The
 agents are TAUGHT the PC exists via the `do_work` tool card. Spec: `docs/specs/F8-office-pc/`.
 
-**F9 — the autonomous office (in progress):** realistic world (PCs are zone DATA — 4 at
+**F9 — the autonomous office (done, live-E2E validated):** realistic world (PCs are zone DATA — 4 at
 Desks, 1 in Meeting, none in Lobby/Kitchen; the worker WALKS to the desks during
 `do_work`; ONE office repo = the work zone's workspace, env `OFFICE_WORK_ZONE`) +
 autonomy: an `Autopilot` actor with a "director" (one gateway call between rounds)
 chains deliver → self-review → iterate → next. Rails (all v1): opt-in
 (`OFFICE_AUTONOMY=1` / `/auto on`), cooldown (`AUTOPILOT_COOLDOWN_MS`), round cap
-(`AUTOPILOT_MAX_ROUNDS`), `/stop` = full brake, no gateway ⇒ no autonomy.
+(`AUTOPILOT_MAX_ROUNDS`, default 25), `/stop` = full brake, no gateway ⇒ no autonomy.
 Spec: `docs/specs/F9-autonomous-office/`.
 **Next:** F3 scale (SFU + TURN + video); deferred F2.x = NPC voice; ideas backlog in
 `docs/ROADMAP-IDEAS.md` (memory/reflection, office-as-MCP, emergent-society metrics).

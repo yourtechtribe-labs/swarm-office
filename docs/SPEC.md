@@ -104,12 +104,13 @@ necesaria para anti-cheat) se difiere a F3.
   en el mapa: acercarse + tecla E abre un escritorio con apps (🌐 Navegador = iframe del
   index.html de los agentes; 📁 Archivos = el pipeline F6). Los agentes SABEN que el PC
   existe (tool card de `do_work`). Spec: `docs/specs/F8-office-pc/`.
-- **F9 — La oficina autónoma (EN CURSO)**: mundo realista (PCs como datos de zona: 4 en
-  Desks, 1 en Meeting, 0 en Lobby/Kitchen; el worker CAMINA a los desks durante `do_work`;
-  repo único de oficina = workspace de la work zone) + **autonomía**: un Autopilot con un
-  "director" (una llamada al gateway entre rondas) encadena entregar → revisar → iterar →
-  siguiente. Raíles: opt-in (`OFFICE_AUTONOMY`/`/auto on`), cooldown, cap de rondas, `/stop`
-  = freno total, sin gateway no hay autonomía. Spec: `docs/specs/F9-autonomous-office/`.
+- **F9 — La oficina autónoma (HECHO, E2E live validado)**: mundo realista (PCs como datos de
+  zona: 4 en Desks, 1 en Meeting, 0 en Lobby/Kitchen; el worker CAMINA a los desks durante
+  `do_work`; repo único de oficina = workspace de la work zone) + **autonomía**: un Autopilot
+  con un "director" (una llamada al gateway entre rondas) encadena entregar → revisar →
+  iterar → siguiente. Raíles: opt-in (`OFFICE_AUTONOMY`/`/auto on`), cooldown, cap de rondas
+  (default 25, `AUTOPILOT_MAX_ROUNDS`), `/stop` = freno total, sin gateway no hay autonomía.
+  Spec: `docs/specs/F9-autonomous-office/`.
 - **F3 — Escala y producto**: interest management (AOI), SFU + TURN + vídeo, editor de mapas
   Tiled, OIDC/members area.
 - **F2.x diferidos**: voz para NPCs, múltiples personas/roles.

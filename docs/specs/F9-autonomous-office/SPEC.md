@@ -64,7 +64,7 @@ physically gather to talk — needs zone-follow UX) · agent-driven PC presentat
 - [ ] **Opt-in**: boot default OFF; `OFFICE_AUTONOMY=1` or a human `/auto on` enables.
 - [ ] **Cooldown** between rounds (`AUTOPILOT_COOLDOWN_MS`, default 60_000) — observers can
       read the outcome; cost is paced.
-- [ ] **Round cap** per enablement (`AUTOPILOT_MAX_ROUNDS`, default 8) — a runaway autonomy
+- [ ] **Round cap** per enablement (`AUTOPILOT_MAX_ROUNDS`, default 25) — a runaway autonomy
       session cannot burn unbounded gateway/harness cost. Hitting it logs LOUDLY.
 - [ ] **/stop is a full brake**: halts the round AND sets autopilot `off` (never "stops one
       round and the office restarts itself 60 s later" — that would betray the human's intent).
