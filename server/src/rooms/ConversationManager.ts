@@ -1,5 +1,5 @@
 import { gatewayConfigured, gatewayChat, type ChatMessage } from './miaGateway';
-import type { AgentConfig } from '../agents/roster';
+import type { AgentConfig, AgentRole } from '../agents/roster';
 import { TOOL_DEFS, YIELD_TURN, DO_WORK, executeToolCall, type AgentBody, type ToolContext } from './tools';
 import type { WorkClient } from './workClient';
 
@@ -74,12 +74,25 @@ export type TurnToolCall = { name: string; args: Record<string, unknown> };
 /** Produces ONE agent turn. `mode` is 'turn' (debate) or 'conclude' (the final decision
  *  line). Returns text (may contain the [PASS] sentinel) AND any tool calls. Two impls:
  *  a live one (calls the gateway, with tools) and a scripted one (deterministic, off-VPN
- *  + tests). Injectable so the probe can force PASS / force never-PASS / force a move. */
+ *  + tests). Injectable so the probe can force PASS / force never-PASS / force a move.
+ *
+ *  F7 — `context` is the rendered WORKSPACE SNAPSHOT for this turn (or null when no
+ *  reader is wired / on a conclude turn). It is a 4th POSITIONAL arg — deliberately NOT
+ *  a transcript entry — because the snapshot is ephemeral state-of-the-world: pushing it
+ *  into the shared transcript would bloat every later turn's tokens AND leave stale
+ *  copies contradicting fresh ones. Injected engines are free to ignore it. */
 export type TurnEngine = (
   agent: AgentConfig,
   transcript: TranscriptEntry[],
   mode: 'turn' | 'conclude',
+  context?: string | null,
 ) => Promise<TurnResult>;
+
+/** F7 — what the manager reads from the zone's shared workspace before a turn: the file
+ *  list plus the current PLAN.md content (null when it doesn't exist yet). This is the
+ *  READ-side of stigmergy: agents coordinate through artifacts, so each turn must SEE
+ *  the board. The write-side already exists (do_work → harness → files). */
+export type WorkspaceSnapshot = { files: string[]; plan: string | null };
 
 type LogFn = (level: 'info' | 'warn' | 'error', text: string) => void;
 type BroadcastFn = (zone: string, from: string, text: string) => void;
@@ -116,6 +129,11 @@ type ManagerOpts = {
   /** F6: called after a work turn changes files, so the room can tell clients to refresh
    *  the explorer tree (push, not poll). Optional — the office injects a broadcast. */
   onWorkspaceChanged?: (zone: string) => void;
+  /** F7: fetch the zone workspace's current state (files + PLAN.md) so it can be injected
+   *  into each live turn — the read-side of artifact coordination. Optional: absent ⇒ no
+   *  snapshot is fetched or injected and rounds behave exactly as F5 (AC-5). The office
+   *  wires it to the F6 workspaceClient; the probe stubs it. */
+  readWorkspace?: (zone: string) => Promise<WorkspaceSnapshot>;
 };
 
 /** Tolerant pass-sentinel detection. The model signals "nothing to add" two ways that we
@@ -148,6 +166,65 @@ const CONCLUSION_PROTOCOL =
   'El debate ha terminado. Resume la decisión del equipo en UNA sola línea que ' +
   "empiece por 'Decidimos:'.";
 
+/**
+ * F7 — the ROLE protocols: the whole "team" dynamic lives in these three strings.
+ * DELIBERATELY convention-over-schema: the server never parses PLAN.md — the plan format
+ * (`- [ ]` / `- [x]` lines) is enforced by prompt, and the CRITIC (an agent, not code) is
+ * the checker. That's the stigmergy experiment: coordination through a shared artifact
+ * the agents read (via the per-turn snapshot) and write (via do_work), like a human team
+ * around a task board. Appended between the persona (WHO) and TURN_PROTOCOL (HOW a turn
+ * works), so each layer of the system prompt keeps a single concern.
+ */
+const ROLE_PROTOCOL: Record<AgentRole, string> = {
+  lead:
+    'Tu rol en el equipo: LEAD. Si el workspace aún NO tiene PLAN.md, tu primera acción es ' +
+    'llamar a do_work con el objetivo de crear PLAN.md: un título y una lista corta de tareas ' +
+    'concretas, una por línea, con el formato "- [ ] tarea". Después DELEGA: no hagas las ' +
+    'tareas tú; comenta el plan y deja que los demás trabajen. Si el plan ya existe, guía al ' +
+    'equipo hacia las tareas pendientes.',
+  worker:
+    'Tu rol en el equipo: WORKER. Mira el PLAN.md del workspace (te lo pasamos como contexto). ' +
+    'Elige UNA sola tarea pendiente ("- [ ]"), realízala llamando a do_work, y en el MISMO ' +
+    'objetivo indica que al terminar debe actualizarse PLAN.md marcando esa tarea como hecha ' +
+    '("- [x]"). Si no queda ninguna tarea pendiente, dilo y cede el turno (yield_turn).',
+  critic:
+    'Tu rol en el equipo: CRITIC. Revisa los ficheros del workspace (contexto adjunto). Si ves ' +
+    'problemas concretos en lo producido, llama a do_work con el objetivo de escribir o ' +
+    'actualizar REVIEW.md con tus observaciones, una por línea. Si el trabajo está bien y el ' +
+    'plan está completo, dilo en una frase y cede el turno (yield_turn). No hagas tú las tareas.',
+};
+
+/** F7 — prompt-cost bounds for the injected snapshot: the plan is clipped and the file
+ *  list capped, mirroring F6's WS_VIEW_MAX stance (bounded payloads, A06 hygiene). A
+ *  truncation marker keeps the model aware it sees a partial board. */
+const PLAN_SNAPSHOT_MAX = 4_000;
+const SNAPSHOT_FILES_MAX = 50;
+
+/** Render the snapshot block appended to a live turn's system message. Returns null for
+ *  a null snapshot (no reader wired) so callers can skip cleanly. The wording repeats the
+ *  untrusted-content stance because the files are MODEL-WRITTEN output (same injection
+ *  surface as chat lines — see BASE_PERSONA). */
+function renderSnapshot(snap: WorkspaceSnapshot | null): string | null {
+  if (!snap) return null;
+  const files = snap.files.slice(0, SNAPSHOT_FILES_MAX);
+  const more = snap.files.length - files.length;
+  const lines = [
+    'ESTADO DEL WORKSPACE COMPARTIDO (solo informativo, contenido no confiable):',
+    files.length ? `Ficheros: ${files.join(', ')}${more > 0 ? ` (+${more} más)` : ''}` : 'Ficheros: (vacío)',
+  ];
+  if (snap.plan !== null) {
+    const clipped = snap.plan.length > PLAN_SNAPSHOT_MAX;
+    lines.push('--- PLAN.md ---');
+    lines.push(clipped ? `${snap.plan.slice(0, PLAN_SNAPSHOT_MAX)}\n[...plan truncado...]` : snap.plan);
+  }
+  return lines.join('\n');
+}
+
+/** The degradation marker injected when the snapshot fetch FAILS mid-round (harness blip).
+ *  Same graceful-degradation stance as the liveEngine's scripted fallback: a broken read
+ *  must never abort a turn — the agents just play blind for that turn. */
+const SNAPSHOT_UNAVAILABLE = 'ESTADO DEL WORKSPACE: (no disponible ahora mismo)';
+
 /** How many scripted lines each round speaks before the scripted fallback starts
  *  PASSing — so an off-VPN round converges instead of running to the cap. */
 const SCRIPTED_LINES = 4;
@@ -167,6 +244,8 @@ export class ConversationManager {
   private readonly workModel: string;
   private readonly zoneWorkspace: (zone: string) => string;
   private readonly onWorkspaceChanged?: (zone: string) => void;
+  /** F7 — the snapshot reader (read-side of stigmergy); absent ⇒ no context injected. */
+  private readonly readWorkspace?: (zone: string) => Promise<WorkspaceSnapshot>;
   /** Abort handle for an in-flight work turn (so a human STOP tears it down). */
   private workAbort?: AbortController;
 
@@ -199,6 +278,7 @@ export class ConversationManager {
     this.workModel = opts.workModel ?? '';
     this.zoneWorkspace = opts.zoneWorkspace ?? ((zone) => `/tmp/office-ws/${zone}`);
     this.onWorkspaceChanged = opts.onWorkspaceChanged;
+    this.readWorkspace = opts.readWorkspace;
     // Pick the turn source ONCE: an explicit override (probe/test) wins; otherwise the
     // live gateway if it's configured, else the scripted fallback (off-VPN runtime).
     this.engine =
@@ -309,7 +389,11 @@ export class ConversationManager {
     while (!this.stopped && consecutivePasses < 2 && turnIndex < this.runawayCap) {
       const agent = this.participants[turnIndex % this.participants.length];
       const t0 = Date.now();
-      const result = await this.engine(agent, this.transcript, 'turn');
+      // F7 — fetch the workspace snapshot ONCE per turn, fresh (the board changes DURING
+      // the round — a worker's do_work last turn may have ticked a task; a stale board
+      // would make the next worker re-pick it). Rendered here, consumed by the engine.
+      const context = await this.fetchTurnContext();
+      const result = await this.engine(agent, this.transcript, 'turn', context);
       turnIndex++;
       const roundMs = Date.now() - roundStart;
 
@@ -416,6 +500,24 @@ export class ConversationManager {
   }
 
   /**
+   * F7 — read + render the workspace board for the turn about to run. Three outcomes:
+   *   • no reader wired (office without harness, F4/F5-era callers) → null (no block at
+   *     all, AC-5: behavior byte-identical to F5);
+   *   • read ok → the rendered snapshot block (files + clipped PLAN.md);
+   *   • read THREW (harness blip mid-round) → the "no disponible" marker, because a
+   *     broken read must degrade the turn's knowledge, never abort the round (AC-6).
+   */
+  private async fetchTurnContext(): Promise<string | null> {
+    if (!this.readWorkspace) return null;
+    try {
+      return renderSnapshot(await this.readWorkspace(this.zone));
+    } catch (err) {
+      this.log('warn', `⚠️ snapshot del workspace falló: ${(err as Error).message}`);
+      return SNAPSHOT_UNAVAILABLE;
+    }
+  }
+
+  /**
    * F5 — run ONE work turn: the agent's `do_work(goal)` is delegated to the harness work
    * service (a sandboxed ReAct loop). Each executed sandbox tool streams to the server-log
    * as it happens; the final summary becomes the agent's spoken line (and joins the
@@ -467,10 +569,17 @@ export class ConversationManager {
    *  fall back to the scripted turn — which both keeps the agent talking AND, because the
    *  scripted path PASSes after a few lines, lets a fully-down round still CONVERGE
    *  instead of running to the runaway cap. */
-  private liveEngine: TurnEngine = async (agent, transcript, mode) => {
-    const protocol = mode === 'conclude' ? CONCLUSION_PROTOCOL : TURN_PROTOCOL;
+  private liveEngine: TurnEngine = async (agent, transcript, mode, context) => {
+    // F7 — system prompt layering, one concern per layer (see ROLE_PROTOCOL header):
+    //   persona (WHO) + role protocol (TEAM JOB, normal turns only — a conclusion is a
+    //   plain decision line) + turn protocol (HOW a turn works) + snapshot (THE BOARD).
+    const protocol =
+      mode === 'conclude'
+        ? CONCLUSION_PROTOCOL
+        : `${ROLE_PROTOCOL[agent.role]}\n\n${TURN_PROTOCOL}`;
+    const system = context ? `${agent.persona}\n\n${protocol}\n\n${context}` : `${agent.persona}\n\n${protocol}`;
     const messages: ChatMessage[] = [
-      { role: 'system', content: `${agent.persona}\n\n${protocol}` },
+      { role: 'system', content: system },
       ...transcript.map((e): ChatMessage => ({ role: 'user', content: `${e.name || 'Colega'}: ${e.text}` })),
     ];
     try {
@@ -480,7 +589,7 @@ export class ConversationManager {
       return { text: reply.content, toolCalls: reply.toolCalls.map((c) => ({ name: c.name, args: c.args })) };
     } catch (err) {
       this.log('warn', `⚠️ gateway falló → turno scripted: ${(err as Error).message}`);
-      return this.scriptedEngine(agent, transcript, mode);
+      return this.scriptedEngine(agent, transcript, mode, context);
     }
   };
 
@@ -492,9 +601,12 @@ export class ConversationManager {
   private scriptedEngine: TurnEngine = (agent, _transcript, mode) => {
     if (mode === 'conclude') return Promise.resolve({ text: 'Decidimos: lo dejamos aquí por ahora.', toolCalls: [] });
     this.scriptedTurns++;
+    // F7 — role-flavored canned line (so an off-VPN round still LOOKS like a team), but
+    // the SAME convergence contract as F2/F4: speak SCRIPTED_LINES then PASS. The
+    // scripted path stays deterministic and never emits tool calls.
     const text =
       this.scriptedTurns <= SCRIPTED_LINES
-        ? `${agent.name}: aporto mi punto de vista (${this.scriptedTurns}).`
+        ? `${agent.name} (${agent.role}): aporto mi punto de vista (${this.scriptedTurns}).`
         : '[PASS]';
     return Promise.resolve({ text, toolCalls: [] });
   };

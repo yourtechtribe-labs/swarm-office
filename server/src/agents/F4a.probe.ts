@@ -15,7 +15,7 @@
  *
  * WHAT IT ASSERTS (spec §6 / plan §5)
  * -----------------------------------
- *   1. Round-robin ordering: agents alternate (Seneca, Marcus, Seneca, …).
+ *   1. Round-robin ordering: agents take turns in ROSTER order, cyclically.
  *   2. One gateway call in flight EVER (the engine throws if re-entered concurrently).
  *   3. Termination: two consecutive PASSes end the round AND a "Decidimos:" line is
  *      emitted (a finished round produces a decision, not silence — §4.3).
@@ -63,8 +63,8 @@ type Log = { level: string; text: string };
 async function scenarioTermination(): Promise<void> {
   const lines: { from: string; text: string }[] = [];
   const logs: Log[] = [];
-  // Speak for the first 4 turns, then PASS forever → turn 5 (Seneca) PASS, turn 6
-  // (Marcus) PASS → two consecutive → consensus.
+  // Speak for the first 4 turns, then PASS forever → turns 5 and 6 (whoever is next in
+  // the roster cycle) PASS → two consecutive → consensus.
   let spoken = 0;
   const engine: TurnEngine = oneInFlight(async (agent, _transcript, mode) => {
     if (mode === 'conclude') return { text: `Decidimos: seguimos con el plan.`, toolCalls: [] };
@@ -87,11 +87,15 @@ async function scenarioTermination(): Promise<void> {
   const agentLines = lines.filter((l) => l.from.startsWith('npc:'));
   const spokenLines = agentLines.filter((l) => !l.text.startsWith('Decidimos:'));
   assert(lines[0].text === 'organizad la fiesta', 'seed is echoed to the zone first');
-  // Round-robin: Seneca, Marcus, Seneca, Marcus (4 spoken lines before the passes).
+  // Round-robin follows ROSTER order cyclically (4 spoken lines before the passes).
+  // Deliberately roster-size-AGNOSTIC: F7 grew the roster from 2 to 3 (roles) and the
+  // original hard-coded "turn 3 wraps to Seneca" broke — the invariant is the CYCLE over
+  // roster order, not any particular roster size.
   assert(spokenLines.length === 4, `expected 4 spoken agent lines, got ${spokenLines.length}`);
-  assert(spokenLines[0].from === 'npc:seneca', 'Seneca speaks first');
-  assert(spokenLines[1].from === 'npc:marcus', 'Marcus speaks second');
-  assert(spokenLines[2].from === 'npc:seneca', 'round-robin wraps to Seneca');
+  for (let i = 0; i < spokenLines.length; i++) {
+    const expected = ROSTER[i % ROSTER.length];
+    assert(spokenLines[i].from === expected.key, `turn ${i + 1} follows roster order (${expected.name})`);
+  }
   // Consensus produces a decision line.
   const decision = agentLines.find((l) => l.text.startsWith('Decidimos:'));
   assert(!!decision, 'a finished round emits a "Decidimos:" conclusion line');

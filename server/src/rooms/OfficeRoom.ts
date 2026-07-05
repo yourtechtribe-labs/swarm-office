@@ -5,7 +5,7 @@ import { OfficeState } from './schema/OfficeState';
 import { Player } from './schema/Player';
 import { ZONES, zoneAt } from './zones';
 import { NpcController } from './NpcController';
-import { ConversationManager } from './ConversationManager';
+import { ConversationManager, type WorkspaceSnapshot } from './ConversationManager';
 import { makeWorkClient } from './workClient';
 import { makeWorkspaceClient } from './workspaceClient';
 import { ROSTER } from '../agents/roster';
@@ -87,6 +87,27 @@ export class OfficeRoom extends Room<{ state: OfficeState }> {
     // F6 — read-only browsing of that same per-zone workspace, proxied to the harness.
     const wsClient = harnessUrl ? makeWorkspaceClient(harnessUrl) : undefined;
 
+    // F7 — the manager's per-turn "board read" (stigmergy read-side), built on the SAME
+    // F6 client the explorer uses. Two conversions worth noting:
+    //   • wsClient never throws (it resolves { error }), but the manager's degradation
+    //     path is try/catch — so a list error becomes a THROW here, and the manager
+    //     injects its "workspace no disponible" marker instead of aborting the turn.
+    //   • a missing PLAN.md is NOT an error (the lead simply hasn't planned yet): we only
+    //     GET /file when the listing contains it, so "no plan" never costs a 404 round-trip.
+    const readWorkspace = wsClient
+      ? async (zone: string): Promise<WorkspaceSnapshot> => {
+          const ws = zoneWorkspace(zone);
+          const listed = await wsClient.list(ws);
+          if ('error' in listed) throw new Error(listed.error);
+          let plan: string | null = null;
+          if (listed.files.includes('PLAN.md')) {
+            const r = await wsClient.read(ws, 'PLAN.md');
+            if (!('error' in r)) plan = r.content;
+          }
+          return { files: listed.files, plan };
+        }
+      : undefined;
+
     this.conversation = new ConversationManager({
       roster: ROSTER,
       bodies: this.npcs,
@@ -103,6 +124,8 @@ export class OfficeRoom extends Room<{ state: OfficeState }> {
       zoneWorkspace,
       // F6 — a work turn just changed files on disk; tell every client to refresh its tree.
       onWorkspaceChanged: (zone) => this.broadcast('ws-changed', { zone }),
+      // F7 — inject the board (files + PLAN.md) into every live turn; absent off-harness.
+      readWorkspace,
     });
 
     // The ONE server simulation tick (see NpcController's class comment): drive every
