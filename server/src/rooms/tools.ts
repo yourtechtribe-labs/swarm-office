@@ -51,6 +51,11 @@ export type ToolContext = {
 /** The tool name the manager interprets as a PASS (handled there, not executed here). */
 export const YIELD_TURN = 'yield_turn';
 
+/** The tool an agent calls to DO real work (F5): the manager handles it specially —
+ *  it delegates to the predicta-harness work service (a sandboxed ReAct loop), not to
+ *  `executeToolCall`. The agent states its own free-form `goal` (emergent agency). */
+export const DO_WORK = 'do_work';
+
 /** The OpenAI-shaped definitions sent to the gateway as `tools`. Kept minimal for v1
  *  (spec §4.7/§8). Descriptions are in Spanish to match the agents' register. */
 export const TOOL_DEFS: ToolDef[] = [
@@ -64,7 +69,7 @@ export const TOOL_DEFS: ToolDef[] = [
       // move was rejected. (The handler ALSO accepts "toward:<agentKey>" — kept for
       // programmatic/future use + covered by the probe — but we don't advertise it to
       // the model here, to keep the enum a hard constraint.)
-      description: `Muévete a otra zona de la oficina. El destino DEBE ser uno de estos ids: ${ZONES.map((z) => z.id).join(', ')}.`,
+      description: `Muévete a otra zona de la oficina SOLO si necesitas cambiar de zona para tu tarea (no te muevas repetidamente ni a la zona en la que ya estás). El destino DEBE ser uno de estos ids: ${ZONES.map((z) => z.id).join(', ')}.`,
       parameters: {
         type: 'object',
         properties: {
@@ -80,6 +85,21 @@ export const TOOL_DEFS: ToolDef[] = [
       name: YIELD_TURN,
       description: 'Cede el turno: no tienes nada más que añadir o estás de acuerdo en que el tema está resuelto.',
       parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: DO_WORK,
+      description:
+        'Realiza una tarea de trabajo REAL en el espacio compartido: escribir y ejecutar ' +
+        'código, generar ficheros, calcular resultados. Úsalo cuando el equipo haya decidido ' +
+        'algo que hay que HACER de verdad, no solo hablarlo. Indica el OBJETIVO en una frase.',
+      parameters: {
+        type: 'object',
+        properties: { goal: { type: 'string', description: 'qué hay que conseguir, en una frase' } },
+        required: ['goal'],
+      },
     },
   },
 ];

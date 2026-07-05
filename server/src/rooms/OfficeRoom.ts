@@ -1,9 +1,13 @@
+import os from 'node:os';
+import path from 'node:path';
 import { Room, type Client } from 'colyseus';
 import { OfficeState } from './schema/OfficeState';
 import { Player } from './schema/Player';
 import { ZONES, zoneAt } from './zones';
 import { NpcController } from './NpcController';
 import { ConversationManager } from './ConversationManager';
+import { makeWorkClient } from './workClient';
+import { makeWorkspaceClient } from './workspaceClient';
 import { ROSTER } from '../agents/roster';
 
 /** Spawn point — matches the client world centre (WORLD_W/2, WORLD_H/2). */
@@ -67,12 +71,38 @@ export class OfficeRoom extends Room<{ state: OfficeState }> {
     // call ever) over a shared transcript, and reaches humans via the SAME zone-scoped
     // delivery as chat. It only reads key + currentZone from each body (the AgentBody
     // contract), so it never touches Colyseus directly.
+    // F5 — if a harness work service is configured (HARNESS_URL), agents can DO real work
+    // (the `do_work` tool delegates to a sandboxed ReAct loop). Without it, do_work degrades
+    // to a chat line and the office still runs (R6). The model + per-zone workspace are env.
+    const harnessUrl = process.env.HARNESS_URL?.trim();
+    // ABSOLUTE root (not the literal '/tmp/...'): on Windows `/tmp` is drive-relative, so
+    // Path('/tmp/...').resolve() lands on C:\tmp or G:\tmp depending on the daemon's launch
+    // cwd — while the agents' files ended up under %TEMP%. Office and harness then browsed
+    // DIFFERENT physical dirs → "workspace vacío". os.tmpdir() is the same stable absolute
+    // path on both (\%TEMP%\ on Windows, /tmp on Linux), so they always agree.
+    const workWsRoot = process.env.WORK_WS_ROOT?.trim() || path.join(os.tmpdir(), 'office-ws');
+    // One place maps a zone to its workspace dir — used both to RUN work (below) and to
+    // BROWSE it (F6 proxy handlers). Keeping it single-source avoids the two drifting.
+    const zoneWorkspace = (zone: string) => path.join(workWsRoot, zone || 'lobby');
+    // F6 — read-only browsing of that same per-zone workspace, proxied to the harness.
+    const wsClient = harnessUrl ? makeWorkspaceClient(harnessUrl) : undefined;
+
     this.conversation = new ConversationManager({
       roster: ROSTER,
       bodies: this.npcs,
       broadcastChat: (zone, from, text) => this.broadcastChatToZone(zone, from, text),
       log: (level, text) => this.serverLog(level, text),
       turnDelayMs: 700, // a readable pace between turns (the probe uses 0)
+      // RUNAWAY_CAP env: a turn ceiling (safety net). Set RUNAWAY_CAP=0 for UNLIMITED —
+      // the round then ends only on consensus or a human /stop. Unset → default 30.
+      runawayCap: process.env.RUNAWAY_CAP !== undefined ? Number(process.env.RUNAWAY_CAP) : undefined,
+      // The real safety behind unlimited turns: stop a degenerate (no-progress) loop.
+      noProgressCap: process.env.NO_PROGRESS_CAP !== undefined ? Number(process.env.NO_PROGRESS_CAP) : undefined,
+      workClient: harnessUrl ? makeWorkClient(harnessUrl) : undefined,
+      workModel: process.env.WORK_MODEL?.trim() || '',
+      zoneWorkspace,
+      // F6 — a work turn just changed files on disk; tell every client to refresh its tree.
+      onWorkspaceChanged: (zone) => this.broadcast('ws-changed', { zone }),
     });
 
     // The ONE server simulation tick (see NpcController's class comment): drive every
@@ -158,6 +188,23 @@ export class OfficeRoom extends Room<{ state: OfficeState }> {
       // list (same O(n) scan we'd write by hand, but it's the framework's named API).
       const target = this.clients.getById(data.to);
       target?.send('signal', { from: client.sessionId, data: data.data });
+    });
+
+    // F6 — WORKSPACE EXPLORER proxy. The browser asks for the listing / a file's content;
+    // the office forwards to the harness (single trust boundary; the browser never reaches
+    // it). The zone is the requesting player's AUTHORITATIVE zone (server state), never a
+    // client-supplied one — so a client can only browse the workspace of where it actually
+    // is. Read-only: there is no ws-write/ws-delete. Errors flow back as `{ error }`.
+    this.onMessage('ws-list', async (client) => {
+      const zone = this.state.players.get(client.sessionId)?.zone ?? 'lobby';
+      const res = wsClient ? await wsClient.list(zoneWorkspace(zone)) : { error: 'sin harness configurado' };
+      client.send('ws-files', res);
+    });
+    this.onMessage('ws-read', async (client, data: { path?: unknown }) => {
+      if (typeof data?.path !== 'string') return; // validate on the server (security boundary)
+      const zone = this.state.players.get(client.sessionId)?.zone ?? 'lobby';
+      const res = wsClient ? await wsClient.read(zoneWorkspace(zone), data.path) : { error: 'sin harness configurado' };
+      client.send('ws-file', res);
     });
   }
 

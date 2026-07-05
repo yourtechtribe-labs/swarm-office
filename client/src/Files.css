@@ -1,0 +1,236 @@
+/* Top-right MENU, just below "Join voice" (top:12/right:12) — same dark language as the
+   other panels. The dropdown hangs under the button; the file viewer is a centered popup. */
+.wsmenu {
+  position: fixed;
+  top: 56px;
+  right: 12px;
+  width: 280px;
+  max-width: 46vw;
+  z-index: 11;
+  font:
+    12px/1.4 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+}
+
+.wsmenu__btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 8px;
+  background: rgba(13, 20, 28, 0.82);
+  color: #cdd9e5;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+}
+
+.wsmenu__count {
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #e6edf3;
+}
+
+.wsmenu__chevron {
+  color: #4fd1c5;
+}
+
+.wsmenu__drop {
+  margin-top: 4px;
+  max-height: 50vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px;
+  border-radius: 10px;
+  background: rgba(13, 20, 28, 0.92);
+  backdrop-filter: blur(4px);
+}
+
+.wsmenu__item {
+  border: none;
+  background: transparent;
+  color: #cdd9e5;
+  font: inherit;
+  text-align: left;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wsmenu__item:hover {
+  background: rgba(79, 209, 197, 0.16);
+  color: #e6edf3;
+}
+
+.wsmenu__empty {
+  color: #5b6b7b;
+  font-style: italic;
+  padding: 4px 8px;
+}
+
+.wsmenu__error {
+  color: #fc8181;
+  padding: 4px 8px;
+}
+
+/* ── Popup viewer ─────────────────────────────────────────────────────────── */
+.wsmodal {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(2px);
+}
+
+.wsmodal__card {
+  width: 80vw;
+  max-width: 880px;
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  background: #0f1722;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+}
+
+.wsmodal__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font:
+    12px/1.4 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+}
+
+.wsmodal__title {
+  color: #8aa0b4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wsmodal__trunc {
+  color: #f6ad55;
+}
+
+.wsmodal__close {
+  margin-left: auto;
+  border: none;
+  background: transparent;
+  color: #8aa0b4;
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.wsmodal__close:hover {
+  color: #e6edf3;
+}
+
+.wsmodal__body {
+  overflow: auto;
+  padding: 16px 20px;
+  color: #e6edf3;
+}
+
+.wsmodal__loading {
+  color: #5b6b7b;
+  font-style: italic;
+}
+
+/* Raw (code) view: monospace, preserves whitespace. */
+.wsmodal__pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font:
+    12.5px/1.5 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+}
+
+/* FORMATTED markdown: readable prose typography for the rendered HTML. */
+.wsmodal__md {
+  font: 14px/1.6 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+}
+.wsmodal__md h1,
+.wsmodal__md h2,
+.wsmodal__md h3 {
+  color: #fff;
+  line-height: 1.25;
+  margin: 1.1em 0 0.5em;
+}
+.wsmodal__md h1 {
+  font-size: 1.6em;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  padding-bottom: 0.3em;
+}
+.wsmodal__md h2 {
+  font-size: 1.3em;
+}
+.wsmodal__md h3 {
+  font-size: 1.1em;
+}
+.wsmodal__md p,
+.wsmodal__md li {
+  color: #cdd9e5;
+}
+.wsmodal__md a {
+  color: #4fd1c5;
+}
+.wsmodal__md code {
+  background: rgba(255, 255, 255, 0.08);
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  font: 0.9em ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.wsmodal__md pre {
+  background: rgba(0, 0, 0, 0.35);
+  padding: 12px;
+  border-radius: 8px;
+  overflow: auto;
+}
+.wsmodal__md pre code {
+  background: none;
+  padding: 0;
+}
+.wsmodal__md blockquote {
+  margin: 0.8em 0;
+  padding-left: 12px;
+  border-left: 3px solid rgba(79, 209, 197, 0.5);
+  color: #8aa0b4;
+}
+.wsmodal__md table {
+  border-collapse: collapse;
+  margin: 0.8em 0;
+  width: 100%;
+}
+.wsmodal__md th,
+.wsmodal__md td {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 6px 10px;
+  text-align: left;
+}
+.wsmodal__md th {
+  background: rgba(255, 255, 255, 0.05);
+}

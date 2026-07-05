@@ -1,6 +1,7 @@
 import { gatewayConfigured, gatewayChat, type ChatMessage } from './miaGateway';
 import type { AgentConfig } from '../agents/roster';
-import { TOOL_DEFS, YIELD_TURN, executeToolCall, type AgentBody, type ToolContext } from './tools';
+import { TOOL_DEFS, YIELD_TURN, DO_WORK, executeToolCall, type AgentBody, type ToolContext } from './tools';
+import type { WorkClient } from './workClient';
 
 // Re-export the body contract so callers (and the probe) get it from the manager, even
 // though it's DEFINED in tools.ts (where the tool handlers operate on it).
@@ -91,33 +92,56 @@ type ManagerOpts = {
   /** Override the turn source (probe/test-mode). Default: live gateway if configured,
    *  else the scripted fallback — so a round runs out-of-the-box, off-VPN. */
   turnEngine?: TurnEngine;
-  /** Deliberately-high ceiling; hitting it means PASS failed → loud WARN (spec §4.5). */
+  /** Safety-net ceiling on turns (NOT the primary stop — consensus + human STOP are).
+   *  `0` (or negative) = UNLIMITED: the round ends only on consensus or /stop. Default 30. */
   runawayCap?: number;
+  /** Stop a round after this many CONSECUTIVE no-progress turns (no speech/work/pass) — a
+   *  degenerate-loop guard (e.g. agents only moving) that lets PRODUCTIVE rounds run
+   *  unbounded. 0 = disabled. Default 8. This is the real safety behind unlimited turns. */
+  noProgressCap?: number;
   /** Pause between turns (ms) so humans can read the round + the movement shows. 0 in
    *  the probe for speed; a small value in prod. */
   turnDelayMs?: number;
   /** F4b: offer the move/yield_turn tools to the live model. Default true. (The live
    *  engine only; the scripted/injected engines ignore it.) */
   enableTools?: boolean;
+  /** F5: the bridge to the harness work service. If set, agents can call `do_work` and
+   *  the manager runs a sandboxed work turn. If absent, a `do_work` call degrades to a
+   *  chat line (the office still works without the service). Injected so the probe stubs it. */
+  workClient?: WorkClient;
+  /** F5: the model id the harness uses for the work loop (e.g. "vllm/Modelo-bXs2"). */
+  workModel?: string;
+  /** F5: zone id → workspace path the harness writes to (the shared "repo" of that zone). */
+  zoneWorkspace?: (zone: string) => string;
+  /** F6: called after a work turn changes files, so the room can tell clients to refresh
+   *  the explorer tree (push, not poll). Optional — the office injects a broadcast. */
+  onWorkspaceChanged?: (zone: string) => void;
 };
 
-/** Tolerant [PASS]-sentinel detection (F4a path): Qwen may wrap it ("de acuerdo,
- *  [PASS]"), so we match the token anywhere, case-insensitively. In F4b a PASS can also
- *  come as a `yield_turn` tool call; runRound combines both signals. */
+/** Tolerant pass-sentinel detection. The model signals "nothing to add" two ways that we
+ *  must catch as TEXT (it doesn't always use the structured tool): `[PASS]` (F4a sentinel)
+ *  and `[yield_turn]` (the F4b tool emitted as text — observed live causing a runaway when
+ *  unrecognized). Matched anywhere, case-insensitively, tolerating a space in "yield turn". */
+const PASS_RE = /\[\s*(?:PASS|yield[ _]?turn)\s*\]/i;
 function isPassText(raw: string | null): boolean {
-  return !!raw && /\[PASS\]/i.test(raw);
+  return !!raw && PASS_RE.test(raw);
 }
-/** Strip the sentinel from anything we broadcast (a PASS turn shows nothing). */
+/** Strip the sentinel(s) from anything we broadcast (a PASS turn shows nothing). */
 function stripPass(raw: string | null): string {
-  return (raw ?? '').replace(/\[PASS\]/gi, '').trim();
+  return (raw ?? '').replace(/\[\s*(?:PASS|yield[ _]?turn)\s*\]/gi, '').trim();
 }
 
-/** Appended to a live agent's persona on a normal turn: how to contribute, and how to
- *  PASS. Kept here (not in the persona) so personas stay about identity, not protocol. */
+/** Appended to a live agent's persona on a normal turn. CRITICAL convention (fixes a real
+ *  bug where the model wrote "[MOVE]" / "do_work: …" / "[yield_turn]" as TEXT instead of
+ *  calling the tool): actions go through the STRUCTURED tools, the text is only for talking.
+ *  Kept here (not in the persona) so personas stay about identity, not protocol. */
 const TURN_PROTOCOL =
-  'Es tu turno. Aporta UNA sola frase al debate con tus compañeros. ' +
-  'Si no tienes nada que añadir o estás de acuerdo en que el tema ya está resuelto, ' +
-  'responde EXACTAMENTE [PASS] y nada más.';
+  'Es tu turno. Para MOVERTE por la oficina o REALIZAR una tarea de trabajo (escribir/' +
+  'ejecutar código, generar ficheros), DEBES llamar a la herramienta correspondiente ' +
+  '(move / do_work). NUNCA escribas la acción como texto (nada de "[MOVE]", "do_work: ...", ' +
+  '"move(...)"): el texto es SOLO para una frase de conversación con tus compañeros. ' +
+  'Si no tienes nada que añadir o el tema está resuelto, llama a la herramienta yield_turn ' +
+  '(o, si no, responde EXACTAMENTE [PASS]).';
 /** Appended for the closing turn: force the decision line so the round produces an
  *  outcome, not silence (spec §4.3). */
 const CONCLUSION_PROTOCOL =
@@ -135,8 +159,16 @@ export class ConversationManager {
   private readonly log: LogFn;
   private readonly engine: TurnEngine;
   private readonly runawayCap: number;
+  private readonly noProgressCap: number;
   private readonly turnDelayMs: number;
   private readonly toolsEnabled: boolean;
+  /** F5 — the work bridge + its config; absent ⇒ do_work degrades to a chat line. */
+  private readonly workClient?: WorkClient;
+  private readonly workModel: string;
+  private readonly zoneWorkspace: (zone: string) => string;
+  private readonly onWorkspaceChanged?: (zone: string) => void;
+  /** Abort handle for an in-flight work turn (so a human STOP tears it down). */
+  private workAbort?: AbortController;
 
   /** The single in-progress round, if any. The shared transcript IS the round state. */
   private transcript: TranscriptEntry[] = [];
@@ -157,9 +189,16 @@ export class ConversationManager {
     this.bodies = opts.bodies;
     this.broadcastChat = opts.broadcastChat;
     this.log = opts.log;
-    this.runawayCap = opts.runawayCap ?? 30;
+    // 0/negative → unlimited (Infinity): rely on consensus + human STOP, no turn ceiling.
+    const cap = opts.runawayCap ?? 30;
+    this.runawayCap = cap <= 0 ? Infinity : cap;
+    this.noProgressCap = opts.noProgressCap ?? 8;
     this.turnDelayMs = opts.turnDelayMs ?? 0;
     this.toolsEnabled = opts.enableTools ?? true;
+    this.workClient = opts.workClient;
+    this.workModel = opts.workModel ?? '';
+    this.zoneWorkspace = opts.zoneWorkspace ?? ((zone) => `/tmp/office-ws/${zone}`);
+    this.onWorkspaceChanged = opts.onWorkspaceChanged;
     // Pick the turn source ONCE: an explicit override (probe/test) wins; otherwise the
     // live gateway if it's configured, else the scripted fallback (off-VPN runtime).
     this.engine =
@@ -246,6 +285,7 @@ export class ConversationManager {
   stop(): void {
     if (!this.running) return;
     this.stopped = true;
+    this.workAbort?.abort(); // tear down an in-flight work turn (F5)
     this.log('info', '⏹ STOP: ronda detenida por un humano');
   }
 
@@ -259,6 +299,12 @@ export class ConversationManager {
     let consecutivePasses = 0;
     let turnIndex = 0;
     let lastSpeaker: AgentConfig | null = null;
+    // Consecutive turns with NO progress (no speech, no work, no pass) — a degenerate loop
+    // signal (e.g. agents just moving back and forth). This, not a turn count, is the real
+    // safety: productive rounds run unbounded; a stuck round is caught. `stuck` skips the
+    // consensus conclusion when we break for this reason.
+    let noProgress = 0;
+    let stuck = false;
 
     while (!this.stopped && consecutivePasses < 2 && turnIndex < this.runawayCap) {
       const agent = this.participants[turnIndex % this.participants.length];
@@ -266,6 +312,21 @@ export class ConversationManager {
       const result = await this.engine(agent, this.transcript, 'turn');
       turnIndex++;
       const roundMs = Date.now() - roundStart;
+
+      // F5 — if the agent decided to DO work, this turn IS the work turn: delegate the
+      // goal to the harness (a sandboxed ReAct loop), stream its tool-calls to the log,
+      // and the work summary becomes the agent's spoken line. Doing work is a real
+      // contribution, so it resets the pass streak. (Handled before the F4b sync tools.)
+      const workCall = result.toolCalls.find((c) => c.name === DO_WORK);
+      if (workCall) {
+        consecutivePasses = 0;
+        noProgress = 0; // doing work IS progress
+        await this.runWorkTurn(agent, String(workCall.args.goal ?? ''), turnIndex);
+        lastSpeaker = agent;
+        if (this.stopped) break;
+        if (this.turnDelayMs > 0) await delay(this.turnDelayMs);
+        continue;
+      }
 
       // F4b — a turn may carry tool calls. `yield_turn` is a PASS SIGNAL (not executed);
       // every other call (move) runs single-step against the world, server-side.
@@ -293,6 +354,7 @@ export class ConversationManager {
 
       if (passed) {
         consecutivePasses++;
+        noProgress = 0; // a pass is a deliberate signal toward consensus, not churn
         this.log('info', `🔁 turn ${turnIndex} · ${agent.name} · PASS · round Σ ${(roundMs / 1000).toFixed(1)}s`);
       } else {
         consecutivePasses = 0;
@@ -300,8 +362,21 @@ export class ConversationManager {
           this.transcript.push({ from: agent.key, name: agent.name, text });
           this.broadcastChat(this.zone, agent.key, text);
           lastSpeaker = agent;
+          noProgress = 0; // a real conversational contribution
+        } else {
+          // move-only or empty turn: nothing said, nothing worked — no progress this turn.
+          noProgress++;
         }
         this.log('info', `🔁 turn ${turnIndex} · ${agent.name} · ${Date.now() - t0}ms${acted ? ' · 🚶 move' : ''} · round Σ ${(roundMs / 1000).toFixed(1)}s`);
+      }
+
+      // No-progress backstop: makes UNLIMITED turns safe. A round that churns for
+      // noProgressCap turns with no speech/work/pass is a degenerate loop → stop it.
+      // Productive rounds reset the counter every turn, so they run unbounded.
+      if (this.noProgressCap > 0 && noProgress >= this.noProgressCap) {
+        this.log('warn', `⚠️ ronda detenida: ${noProgress} turnos sin progreso (ni texto ni trabajo) — posible bucle`);
+        stuck = true;
+        break;
       }
 
       // STOP may have been requested during the await (the in-flight line above was the
@@ -312,6 +387,7 @@ export class ConversationManager {
 
     // ── Termination reason ──────────────────────────────────────────────────────
     if (this.stopped) return; // already logged by stop()
+    if (stuck) return; // no-progress backstop already logged; a stuck round has no consensus
 
     if (turnIndex >= this.runawayCap) {
       // The PASS mechanism never fired — this is a BUG SIGNAL, logged loudly and
@@ -337,6 +413,49 @@ export class ConversationManager {
    *  can resolve "toward:<agentKey>" and call moveToZone on the right body). */
   private toolContext(agentKey: string): ToolContext {
     return { agentKey, bodies: this.bodies };
+  }
+
+  /**
+   * F5 — run ONE work turn: the agent's `do_work(goal)` is delegated to the harness work
+   * service (a sandboxed ReAct loop). Each executed sandbox tool streams to the server-log
+   * as it happens; the final summary becomes the agent's spoken line (and joins the
+   * transcript, so the next turn can discuss the result). If the service is absent or
+   * unreachable, we DEGRADE to a chat line (spec R6) — the round never crashes.
+   */
+  private async runWorkTurn(agent: AgentConfig, goal: string, turnIndex: number): Promise<void> {
+    this.log('info', `🛠 turn ${turnIndex} · ${agent.name} se pone a trabajar: "${goal.slice(0, 60)}"`);
+    if (!this.workClient) {
+      this.broadcastChat(this.zone, agent.key, 'Quería ponerme a trabajar, pero no hay servicio de trabajo configurado.');
+      return;
+    }
+    this.workAbort = new AbortController();
+    const res = await this.workClient(
+      { agentKey: agent.key, goal, workspace: this.zoneWorkspace(this.zone), model: this.workModel },
+      (e) => {
+        if (e.kind === 'tool') this.log('info', `   🔧 ${e.name}: ${e.output.replace(/\s+/g, ' ').slice(0, 120)}`);
+        else if (e.kind === 'error') this.log('warn', `   ⚠️ trabajo: ${e.message}`);
+      },
+      this.workAbort.signal,
+    );
+    this.workAbort = undefined;
+
+    if (!res) {
+      // Transport failure / aborted / no result → degrade, keep the round alive (R6).
+      this.broadcastChat(this.zone, agent.key, 'No he podido completar el trabajo ahora mismo.');
+      return;
+    }
+    let line = res.summary.trim();
+    // STRUCTURED signal (not text-grepping): if the work hit the step cap (didn't finish)
+    // or produced no summary, surface a graceful line that still shows any files produced.
+    if (res.stopReason === 'max_steps' || !line) {
+      const files = res.files.length ? ` (ficheros: ${res.files.join(', ')})` : '';
+      line = `He avanzado en la tarea${files}, pero no la he terminado del todo.`;
+    }
+    this.transcript.push({ from: agent.key, name: agent.name, text: line });
+    this.broadcastChat(this.zone, agent.key, line);
+    // F6 — the work turn wrote/edited files in this zone's workspace; nudge clients to
+    // refresh the explorer tree (push beats polling: we know exactly when it changed).
+    this.onWorkspaceChanged?.(this.zone);
   }
 
   /** LIVE turn: the gateway IS the brain. System = persona + the turn/conclusion
