@@ -47,7 +47,12 @@ hace visible. Falta solo la dinámica:
 
 La arquitectura Smallville (memory stream → importance scoring → reflexión recursiva) sigue
 siendo la referencia para NPCs con continuidad. Hoy los NPCs de swarm-office son amnésicos entre
-sesiones.
+sesiones — **por diseño**: la memoria del EQUIPO vive en artefactos del workspace (`PLAN.md`,
+`REVIEW.md`, y con F11 `LEARNINGS.md`), re-inyectados por el snapshot de F7 (stigmergia). Eso da
+memoria de PROYECTO (qué se hizo, qué falta) pero NO memoria EPISÓDICA por agente (qué recuerda
+Seneca de ayer, con quién trabajó, cómo evoluciona su criterio). B2 es ese salto: de "el disco
+recuerda el proyecto" a "el agente recuerda su historia". F11 (`LEARNINGS.md`) es la primera
+rung — memoria por artefacto compartida; B2 la individualiza y le añade reflexión.
 - Memory stream por NPC (append-only, JSONL en el workspace o SQLite).
 - Reflexión periódica (cada N turnos, el NPC resume qué aprendió → memoria de largo plazo).
 - Efecto: M.IA recuerda en qué proyecto trabajaba ayer y con quién; el comportamiento evoluciona.
