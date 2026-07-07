@@ -115,7 +115,7 @@ cap (`MAX_PROJECTS`, default 3), lead-only creation, human-only `/archive <name>
 create, only a human destroys), slug sanitation of the untrusted project name. **v1 isolates
 FILES per room (free), NOT execution** — real per-project execution sandbox (bubblewrap/
 containers on a Linux worker) is the planned **F11**. Spec: `docs/specs/F10-generative-office/`.
-**F11 — the orchestrated parallel sprint (done):** the lead splits the goal into INDEPENDENT
+**F11 — the orchestrated parallel sprint (done, live-E2E validated):** the lead splits the goal into INDEPENDENT
 tasks and hands them out with the `delegate_parallel` tool; the workers run them CONCURRENTLY
 (a fan-out via a capped `pool()` — `min(4, #workers)` by `PARALLEL_MAX`), results collected at
 a BARRIER and appended to the transcript in order (talking stays serial — only WORK fans out).
