@@ -115,8 +115,19 @@ cap (`MAX_PROJECTS`, default 3), lead-only creation, human-only `/archive <name>
 create, only a human destroys), slug sanitation of the untrusted project name. **v1 isolates
 FILES per room (free), NOT execution** — real per-project execution sandbox (bubblewrap/
 containers on a Linux worker) is the planned **F11**. Spec: `docs/specs/F10-generative-office/`.
-**Next:** F11 execution sandbox; F3 scale (SFU + TURN + video); deferred F2.x = NPC voice;
-ideas backlog in `docs/ROADMAP-IDEAS.md` (memory/reflection, office-as-MCP, emergent society).
+**F11 — the orchestrated parallel sprint (done):** the lead splits the goal into INDEPENDENT
+tasks and hands them out with the `delegate_parallel` tool; the workers run them CONCURRENTLY
+(a fan-out via a capped `pool()` — `min(4, #workers)` by `PARALLEL_MAX`), results collected at
+a BARRIER and appended to the transcript in order (talking stays serial — only WORK fans out).
+Opt-in (`OFFICE_PARALLEL=1`, which also spawns 2 extra worker agents); off ⇒ F10-serial. A
+task's harness failure degrades to a note (R6); disjoint-file contract per task (concurrent
+writers safe only on different files; PLAN/LEARNINGS written in serial phases). Cross-iteration
+MEMORY rides `LEARNINGS.md` (the snapshot re-injects it — the LLM context resets each round;
+the artifact persists). Spec: `docs/specs/F11-parallel-sprint/`.
+**Next:** F12 — reflection-based context memory (approach C: token-budget + summarize the
+transcript/learnings instead of char-truncating — the deep fix for big projects, roadmap
+`docs/ROADMAP-IDEAS.md` B2); execution sandbox per project; F3 scale (SFU + TURN + video);
+deferred F2.x = NPC voice; office-as-MCP; emergent-society metrics.
 
 **Gateway env (F2b):** `MIA_GATEWAY_URL/_AUTH/_MODEL/_INSECURE_TLS` in `server/.env`
 (gitignored; see `.env.example`). Current target = UAB DCC `lis-2.uab.cat` vLLM

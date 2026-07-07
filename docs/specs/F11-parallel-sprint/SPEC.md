@@ -176,6 +176,15 @@ PARALLEL_MAX=<n>         # concurrency cap (default min(4, #workers))
 - **Untrusted content unchanged**: task goals + the new `LEARNINGS.md` are model-written →
   same injection-guard stance as F7 (restated in the standup/plan protocols).
 
+## Known limitation → F12
+
+The injected snapshot is CHAR-truncated (PLAN.md/LEARNINGS.md ~4000 chars each) and the
+transcript grows unbounded within a round — neither is derived from the model's context window.
+Fine for the demos (tiny files) but a ceiling for big projects, and no guard against overflowing
+the window on a long autonomous session. The fix is **F12 — reflection-based context memory**
+(token budget + summarize the transcript/learnings instead of char-truncating; disk stays the
+full source of truth). Deferred (roadmap B2.0). F11 ships with the char caps.
+
 ## Out of scope → future
 
 B2 — per-agent memory stream + reflection (true "the agents remember across sessions") · a

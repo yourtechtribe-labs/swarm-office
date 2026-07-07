@@ -1,6 +1,6 @@
 import { gatewayConfigured, gatewayChat, type ChatMessage } from './miaGateway';
 import type { AgentConfig, AgentRole } from '../agents/roster';
-import { TOOL_DEFS, OPEN_PROJECT_DEF, YIELD_TURN, DO_WORK, OPEN_PROJECT, executeToolCall, type AgentBody, type ToolContext } from './tools';
+import { TOOL_DEFS, OPEN_PROJECT_DEF, DELEGATE_PARALLEL_DEF, YIELD_TURN, DO_WORK, OPEN_PROJECT, DELEGATE_PARALLEL, executeToolCall, type AgentBody, type ToolContext } from './tools';
 import type { WorkClient } from './workClient';
 
 // Re-export the body contract so callers (and the probe) get it from the manager, even
@@ -92,7 +92,7 @@ export type TurnEngine = (
  *  list plus the current PLAN.md content (null when it doesn't exist yet). This is the
  *  READ-side of stigmergy: agents coordinate through artifacts, so each turn must SEE
  *  the board. The write-side already exists (do_work → harness → files). */
-export type WorkspaceSnapshot = { files: string[]; plan: string | null };
+export type WorkspaceSnapshot = { files: string[]; plan: string | null; learnings: string | null };
 
 type LogFn = (level: 'info' | 'warn' | 'error', text: string) => void;
 type BroadcastFn = (zone: string, from: string, text: string) => void;
@@ -145,6 +145,11 @@ type ManagerOpts = {
    *  id, or a rejection note. Absent ⇒ the tool is not offered and a call degrades to a note
    *  (the feature is opt-in). Injected the same way `workClient` is, so the probe stubs it. */
   openProject?: (name: string, brief: string, byRole: string) => { zone: string } | { error: string };
+  /** F11: enable the parallel WORK fan-out (the lead is offered `delegate_parallel`, whose
+   *  tasks run concurrently). Off ⇒ rounds are serial exactly as F10 (opt-in via OFFICE_PARALLEL). */
+  parallelEnabled?: boolean;
+  /** F11: max concurrent do_work tasks in a fan-out. Default min(4, #worker-role agents). */
+  parallelMax?: number;
   /** F9: called when a round has FULLY settled (any exit path — consensus, stop, backstop,
    *  error). The Autopilot hooks this to re-arm its cooldown; injected as a callback so the
    *  manager stays autonomy-agnostic (it doesn't know the autopilot exists). */
@@ -162,6 +167,41 @@ function isPassText(raw: string | null): boolean {
 /** Strip the sentinel(s) from anything we broadcast (a PASS turn shows nothing). */
 function stripPass(raw: string | null): string {
   return (raw ?? '').replace(/\[\s*(?:PASS|yield[ _]?turn)\s*\]/gi, '').trim();
+}
+
+/**
+ * F11 — a capped-concurrency map: run `fn` over `items` with at most `max` in flight (a
+ * SLIDING WINDOW — as one settles, the next starts), preserving RESULT ORDER so
+ * `results[i]` ↔ `items[i]`. A rejecting `fn` resolves that slot to `null` (degrade, R6) so
+ * the batch itself NEVER rejects — one failed task can't sink the others. This is the whole
+ * concurrency story for the sprint fan-out: no dependency, and it mirrors the harness's own
+ * `min(16, cores-2)` bound (the office passes a small `PARALLEL_MAX`). Exported so the F11
+ * probe can assert the window + ordering + degrade in isolation, with zero harness/LLM.
+ *
+ * HOW THE WINDOW WORKS: we spawn `cap` worker loops that each pull the next index off a shared
+ * cursor until the list is exhausted. `cap` loops in flight ⇒ never more than `cap` `fn` calls
+ * running at once; the rest wait for a slot — the classic worker-pool over an index queue.
+ */
+export async function pool<T, R>(
+  items: T[],
+  max: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<(R | null)[]> {
+  const results: (R | null)[] = new Array(items.length).fill(null);
+  let next = 0;
+  const cap = Math.max(1, Math.min(max, items.length));
+  const worker = async (): Promise<void> => {
+    // Pull-based: each loop grabs the next unclaimed index until there are none left.
+    for (let i = next++; i < items.length; i = next++) {
+      try {
+        results[i] = await fn(items[i], i);
+      } catch {
+        results[i] = null; // degrade this slot; the batch keeps going (R6)
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: cap }, () => worker()));
+  return results;
 }
 
 /** Appended to a live agent's persona on a normal turn. CRITICAL convention (fixes a real
@@ -209,6 +249,18 @@ const ROLE_PROTOCOL: Record<AgentRole, string> = {
     'plan está completo, dilo en una frase y cede el turno (yield_turn). No hagas tú las tareas.',
 };
 
+/** F11 — appended to the LEAD's protocol ONLY when the parallel fan-out is enabled (the tool
+ *  is offered in the same condition). It teaches the sprint loop the lead now drives: split
+ *  independent work and hand it out with delegate_parallel (one file per task), and after a
+ *  batch, capture the team's key learnings in LEARNINGS.md via do_work — that file is the
+ *  cross-iteration MEMORY (the chat context resets each round; the artifact persists). Kept
+ *  separate + conditional so a serial (F10) office never sees a tool it can't use. */
+const PARALLEL_LEAD_HINT =
+  'TRABAJO EN PARALELO: cuando el plan tenga varias tareas INDEPENDIENTES (cada una a un ' +
+  'fichero distinto), repártelas de golpe con delegate_parallel para que el equipo las haga A ' +
+  'LA VEZ, en vez de una por turno. Tras cada tanda, cuando haya aprendizajes útiles, pide que ' +
+  'se resuman en LEARNINGS.md (do_work) para que el equipo no repita errores en la siguiente ronda.';
+
 /** F7 — prompt-cost bounds for the injected snapshot: the plan is clipped and the file
  *  list capped, mirroring F6's WS_VIEW_MAX stance (bounded payloads, A06 hygiene). A
  *  truncation marker keeps the model aware it sees a partial board. */
@@ -231,6 +283,14 @@ function renderSnapshot(snap: WorkspaceSnapshot | null): string | null {
     const clipped = snap.plan.length > PLAN_SNAPSHOT_MAX;
     lines.push('--- PLAN.md ---');
     lines.push(clipped ? `${snap.plan.slice(0, PLAN_SNAPSHOT_MAX)}\n[...plan truncado...]` : snap.plan);
+  }
+  // F11 — LEARNINGS.md is the CROSS-ITERATION memory: the LLM context resets every round, so
+  // continuity rides on this artifact (written in the sync/standup phase, re-injected here).
+  // Clipped like the plan; absent ⇒ nothing to remember yet.
+  if (snap.learnings !== null) {
+    const clipped = snap.learnings.length > PLAN_SNAPSHOT_MAX;
+    lines.push('--- LEARNINGS.md (aprendizajes acumulados del equipo) ---');
+    lines.push(clipped ? `${snap.learnings.slice(0, PLAN_SNAPSHOT_MAX)}\n[...truncado...]` : snap.learnings);
   }
   return lines.join('\n');
 }
@@ -270,6 +330,9 @@ export class ConversationManager {
   private readonly homeZone: string;
   /** F10 — the injected open-project action (impure part lives in the office). */
   private readonly openProjectFn?: (name: string, brief: string, byRole: string) => { zone: string } | { error: string };
+  /** F11 — parallel fan-out toggle + concurrency cap. */
+  private readonly parallelEnabled: boolean;
+  private readonly parallelMax: number;
   /** F9 — settled-round hook (the autopilot's re-arm signal). */
   private readonly onRoundSettled?: () => void;
   /** Abort handle for an in-flight work turn (so a human STOP tears it down). */
@@ -308,6 +371,12 @@ export class ConversationManager {
     this.homeZone = opts.workZone ?? 'desks';
     this.activeProjectZone = this.homeZone;
     this.openProjectFn = opts.openProject;
+    this.parallelEnabled = opts.parallelEnabled ?? false;
+    // Default cap = min(4, #workers): don't fan out wider than the team, and bound the small
+    // vLLM's concurrent load. An explicit positive override wins.
+    const workerCount = this.roster.filter((a) => a.role === 'worker').length;
+    this.parallelMax =
+      opts.parallelMax && opts.parallelMax > 0 ? opts.parallelMax : Math.max(1, Math.min(4, workerCount));
     this.onRoundSettled = opts.onRoundSettled;
     // Pick the turn source ONCE: an explicit override (probe/test) wins; otherwise the
     // live gateway if it's configured, else the scripted fallback (off-VPN runtime).
@@ -471,6 +540,32 @@ export class ConversationManager {
         continue;
       }
 
+      // F11 — if the lead handed out a PARALLEL BATCH, this turn IS the fan-out: assign each
+      // task to a worker (round-robin over the worker-role agents) and run them CONCURRENTLY.
+      // Talking stays serial — the results reach the transcript in order after the barrier
+      // (inside runFanOut). It's a big real contribution → resets the pass streak. Only the
+      // lead can delegate, and only when the feature is on (the tool isn't even offered else).
+      const delegateCall = result.toolCalls.find((c) => c.name === DELEGATE_PARALLEL);
+      if (delegateCall && this.parallelEnabled && agent.role === 'lead') {
+        const raw = Array.isArray(delegateCall.args.tasks) ? delegateCall.args.tasks : [];
+        const goals = raw.map((t) => String(t ?? '').trim()).filter(Boolean).slice(0, 8); // bound the batch
+        // The worker-role agents do the tasks; if the roster has none, the lead does them.
+        const workers = this.participants.filter((a) => a.role === 'worker');
+        const doers = workers.length > 0 ? workers : [agent];
+        const assignments = goals.map((goal, i) => ({ agent: doers[i % doers.length], goal }));
+        if (assignments.length > 0) {
+          consecutivePasses = 0;
+          noProgress = 0; // fanning out work IS progress
+          await this.runFanOut(assignments);
+          lastSpeaker = agent;
+        } else {
+          this.log('warn', `⇉ turn ${turnIndex} · ${agent.name} · delegate_parallel sin tareas (ignorado)`);
+        }
+        if (this.stopped) break;
+        if (this.turnDelayMs > 0) await delay(this.turnDelayMs);
+        continue;
+      }
+
       // F5 — if the agent decided to DO work, this turn IS the work turn: delegate the
       // goal to the harness (a sandboxed ReAct loop), stream its tool-calls to the log,
       // and the work summary becomes the agent's spoken line. Doing work is a real
@@ -606,32 +701,55 @@ export class ConversationManager {
       this.broadcastChat(this.zone, agent.key, 'Quería ponerme a trabajar, pero no hay servicio de trabajo configurado.');
       return;
     }
-    // F9 — CHOREOGRAPHY: working happens AT THE DESKS. The body walks to the work zone
-    // for the duration of the harness loop (everyone SEES who is at work — the office
-    // reads like an office), and ALWAYS walks back to the conversation afterwards (the
-    // finally covers degrade/abort paths, so a failed work turn can't strand the body).
-    // Purely visual: chat delivery stays keyed to the ROUND's zone via broadcastChat.
+    // The serial work turn owns the abort handle (so a human /stop tears it down) and the
+    // serial side effects (transcript + broadcast + ws-changed). The actual harness call and
+    // the body choreography live in runOneWork, shared with the F11 parallel fan-out.
+    this.workAbort = new AbortController();
+    const line = await this.runOneWork(agent, goal, this.workAbort.signal);
+    this.workAbort = undefined;
+    if (line === null) {
+      // Transport failure / aborted / no result → degrade, keep the round alive (R6).
+      this.broadcastChat(this.zone, agent.key, 'No he podido completar el trabajo ahora mismo.');
+      return;
+    }
+    this.transcript.push({ from: agent.key, name: agent.name, text: line });
+    this.broadcastChat(this.zone, agent.key, line);
+    // F6 — the work turn wrote/edited files in the office repo; nudge clients to refresh
+    // the explorer tree (push beats polling: we know exactly when it changed).
+    this.onWorkspaceChanged?.(this.activeProjectZone);
+  }
+
+  /**
+   * F5/F11 — the CORE of a work turn WITHOUT the serial-turn side effects (no transcript push,
+   * no broadcastChat, no ws-changed): delegate `goal` to the harness and return the agent's
+   * result LINE, or null when there is no work service or the work degraded. Shared by the
+   * serial `runWorkTurn` (F5) and the parallel `runFanOut` (F11) — the caller decides HOW the
+   * result reaches the transcript (one line now, or N lines after a barrier).
+   *
+   * F9 CHOREOGRAPHY (held per task, so N concurrent workers each do it): the body walks to the
+   * active project room for the duration and ALWAYS walks back (the `finally` covers degrade/
+   * abort), so a failed task can't strand a body. Purely visual — chat delivery stays keyed to
+   * the ROUND's zone by the caller. The `signal` is passed in (not owned here) so ONE
+   * AbortController can tear down a whole parallel batch, or the serial turn its single call.
+   */
+  private async runOneWork(agent: AgentConfig, goal: string, signal: AbortSignal): Promise<string | null> {
+    if (!this.workClient) return null;
     const body = this.bodies.get(agent.key);
     body?.moveToZone(this.activeProjectZone);
     try {
-      this.workAbort = new AbortController();
       const res = await this.workClient(
         // F9→F10 — work writes to the ACTIVE work repo (home 'desks' by default, or the
         // open project room): one team, one drive per project, and that room's PC shows it.
         { agentKey: agent.key, goal, workspace: this.zoneWorkspace(this.activeProjectZone), model: this.workModel },
         (e) => {
-          if (e.kind === 'tool') this.log('info', `   🔧 ${e.name}: ${e.output.replace(/\s+/g, ' ').slice(0, 120)}`);
-          else if (e.kind === 'error') this.log('warn', `   ⚠️ trabajo: ${e.message}`);
+          // Stamp the agent name AFTER the tool name — with N workers streaming at once the
+          // log must say WHO, but the tool name stays right after 🔧 (probe + scannability).
+          if (e.kind === 'tool') this.log('info', `   🔧 ${e.name} · ${agent.name}: ${e.output.replace(/\s+/g, ' ').slice(0, 100)}`);
+          else if (e.kind === 'error') this.log('warn', `   ⚠️ ${agent.name} trabajo: ${e.message}`);
         },
-        this.workAbort.signal,
+        signal,
       );
-      this.workAbort = undefined;
-
-      if (!res) {
-        // Transport failure / aborted / no result → degrade, keep the round alive (R6).
-        this.broadcastChat(this.zone, agent.key, 'No he podido completar el trabajo ahora mismo.');
-        return;
-      }
+      if (!res) return null; // transport failure / aborted → caller degrades
       let line = res.summary.trim();
       // STRUCTURED signal (not text-grepping): if the work hit the step cap (didn't finish)
       // or produced no summary, surface a graceful line that still shows any files produced.
@@ -639,14 +757,40 @@ export class ConversationManager {
         const files = res.files.length ? ` (ficheros: ${res.files.join(', ')})` : '';
         line = `He avanzado en la tarea${files}, pero no la he terminado del todo.`;
       }
-      this.transcript.push({ from: agent.key, name: agent.name, text: line });
-      this.broadcastChat(this.zone, agent.key, line);
-      // F6 — the work turn wrote/edited files in the office repo; nudge clients to refresh
-      // the explorer tree (push beats polling: we know exactly when it changed).
-      this.onWorkspaceChanged?.(this.activeProjectZone);
+      return line;
     } finally {
       body?.moveToZone(this.zone); // back to the conversation, whatever happened
     }
+  }
+
+  /**
+   * F11 — the FAN-OUT: run N independent do_work tasks CONCURRENTLY (bounded by parallelMax),
+   * collect them at a BARRIER, then append the results to the transcript IN assignment order.
+   * This is the ONLY place work runs in parallel; TALKING stays serial — so there is no
+   * concurrent broadcastChat (interleaved lines would be unreadable and non-deterministic):
+   * results are emitted one-by-one after every task settles. A failed task degrades to a note
+   * (never aborts the batch, R6). The bodies fan out to the project room and walk back per task.
+   *
+   * The disjoint-file contract (each task writes its OWN file) is the caller/protocol's job —
+   * concurrent writers are safe only on different files; PLAN.md/LEARNINGS.md are written in
+   * the SERIAL phases, never here (see SPEC F11 §rails).
+   */
+  private async runFanOut(assignments: { agent: AgentConfig; goal: string }[]): Promise<void> {
+    if (!this.workClient || assignments.length === 0) return;
+    this.log('info', `⇉ FAN-OUT: ${assignments.length} tareas en paralelo (cap ${this.parallelMax})`);
+    // ONE AbortController for the whole batch: a human /stop aborts every in-flight task at once.
+    this.workAbort = new AbortController();
+    const signal = this.workAbort.signal;
+    const results = await pool(assignments, this.parallelMax, (a) => this.runOneWork(a.agent, a.goal, signal));
+    this.workAbort = undefined;
+    // BARRIER passed — every task settled. Emit in assignment order (serial reading order).
+    for (let i = 0; i < assignments.length; i++) {
+      const a = assignments[i];
+      const line = results[i] ?? 'No he podido completar mi parte del trabajo ahora mismo.';
+      this.transcript.push({ from: a.agent.key, name: a.agent.name, text: line });
+      this.broadcastChat(this.zone, a.agent.key, line);
+    }
+    this.onWorkspaceChanged?.(this.activeProjectZone); // files changed — refresh the explorer once
   }
 
   /** LIVE turn: the gateway IS the brain. System = persona + the turn/conclusion
@@ -662,10 +806,13 @@ export class ConversationManager {
     // F7 — system prompt layering, one concern per layer (see ROLE_PROTOCOL header):
     //   persona (WHO) + role protocol (TEAM JOB, normal turns only — a conclusion is a
     //   plain decision line) + turn protocol (HOW a turn works) + snapshot (THE BOARD).
-    const protocol =
-      mode === 'conclude'
-        ? CONCLUSION_PROTOCOL
-        : `${ROLE_PROTOCOL[agent.role]}\n\n${TURN_PROTOCOL}`;
+    // F11 — the lead gets the parallel-sprint hint appended, but only when the fan-out is on
+    // (so a serial office never mentions a tool that isn't offered).
+    const roleProtocol =
+      this.parallelEnabled && agent.role === 'lead'
+        ? `${ROLE_PROTOCOL[agent.role]}\n\n${PARALLEL_LEAD_HINT}`
+        : ROLE_PROTOCOL[agent.role];
+    const protocol = mode === 'conclude' ? CONCLUSION_PROTOCOL : `${roleProtocol}\n\n${TURN_PROTOCOL}`;
     const system = context ? `${agent.persona}\n\n${protocol}\n\n${context}` : `${agent.persona}\n\n${protocol}`;
     const messages: ChatMessage[] = [
       { role: 'system', content: system },
@@ -677,8 +824,12 @@ export class ConversationManager {
       // F10 — add `open_project` to the offered tools ONLY when the office wired the action
       // (opt-in) AND the speaker is the LEAD (only a lead opens rooms — no point tempting a
       // worker with a tool its role can't use). This keeps the tool list honest per turn.
-      const tools =
-        this.openProjectFn && agent.role === 'lead' ? [...TOOL_DEFS, OPEN_PROJECT_DEF] : TOOL_DEFS;
+      // F10 open_project + F11 delegate_parallel are BOTH lead-only, feature-gated extras.
+      const tools = [...TOOL_DEFS];
+      if (agent.role === 'lead') {
+        if (this.openProjectFn) tools.push(OPEN_PROJECT_DEF);
+        if (this.parallelEnabled) tools.push(DELEGATE_PARALLEL_DEF);
+      }
       const reply = await gatewayChat(messages, this.toolsEnabled && mode === 'turn' ? { tools } : undefined);
       return { text: reply.content, toolCalls: reply.toolCalls.map((c) => ({ name: c.name, args: c.args })) };
     } catch (err) {

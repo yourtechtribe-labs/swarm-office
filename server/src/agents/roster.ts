@@ -112,3 +112,29 @@ export const ROSTER: AgentConfig[] = [
     role: 'critic',
   },
 ];
+
+/**
+ * F11 — extra WORKER agents, appended to the roster ONLY when the parallel fan-out is enabled
+ * (env OFFICE_PARALLEL). More workers ⇒ more tasks the lead can hand out to run AT ONCE; kept
+ * OUT of the default roster so a serial (F10) office stays the same 3-agent team (unchanged
+ * default experience). Same shared base persona (roster-as-data), distinct Stoic identities so
+ * humans tell the speakers apart when several report in the standup.
+ */
+export const PARALLEL_WORKERS: AgentConfig[] = [
+  {
+    key: 'npc:zenon',
+    name: 'Zenón',
+    persona: buildPersona('Zenón'),
+    homeZone: AGENT_HOME_ZONE,
+    color: '#f6ad55', // warm amber
+    role: 'worker',
+  },
+  {
+    key: 'npc:crisipo',
+    name: 'Crisipo',
+    persona: buildPersona('Crisipo'),
+    homeZone: AGENT_HOME_ZONE,
+    color: '#b794f4', // soft violet
+    role: 'worker',
+  },
+];

@@ -11,7 +11,7 @@ import { makeWorkspaceClient } from './workspaceClient';
 import { zoneWorkspace, OFFICE_WORK_ZONE } from './workspacePaths';
 import { Autopilot } from './autopilot';
 import { gatewayConfigured, gatewayChat, type ChatMessage } from './miaGateway';
-import { ROSTER } from '../agents/roster';
+import { ROSTER, PARALLEL_WORKERS } from '../agents/roster';
 
 /** Spawn point — matches the client world centre (WORLD_W/2, WORLD_H/2). */
 const SPAWN_X = 800;
@@ -60,13 +60,20 @@ export class OfficeRoom extends Room<{ state: OfficeState }> {
     // Install the authoritative state replica for this room.
     this.state = new OfficeState();
 
+    // F11 — the office is opt-in PARALLEL: when OFFICE_PARALLEL is set, the roster gains the
+    // extra worker agents so the lead has a team to fan work out to. Off ⇒ the base 3-agent
+    // roster (F10 unchanged). Computed once here — it drives BOTH who spawns and who the
+    // manager rounds over.
+    const parallelEnabled = process.env.OFFICE_PARALLEL === '1';
+    const roster = parallelEnabled ? [...ROSTER, ...PARALLEL_WORKERS] : ROSTER;
+
     // F4a — spawn the AI agents as citizens of this room from the DATA roster. Each is
     // a normal Player entry (isNpc=true) an NpcController owns; clients render them via
     // the same player seam as any human remote. Spawned before any human joins so they
     // are already present. Pass our serverLog so their events surface both in the
     // terminal AND the in-browser log panel (bound here so controllers stay Colyseus-
     // agnostic). All v1 agents share a home zone so they can actually hear each other.
-    for (const agent of ROSTER) {
+    for (const agent of roster) {
       const body = new NpcController(this.state, agent, (level, text) => this.serverLog(level, text));
       body.spawn();
       this.npcs.set(agent.key, body);
@@ -98,12 +105,15 @@ export class OfficeRoom extends Room<{ state: OfficeState }> {
           const ws = zoneWorkspace(zone);
           const listed = await wsClient.list(ws);
           if ('error' in listed) throw new Error(listed.error);
-          let plan: string | null = null;
-          if (listed.files.includes('PLAN.md')) {
-            const r = await wsClient.read(ws, 'PLAN.md');
-            if (!('error' in r)) plan = r.content;
-          }
-          return { files: listed.files, plan };
+          // Only GET a board file when the listing shows it exists (no wasted 404 round-trip).
+          // F7 board = PLAN.md; F11 adds LEARNINGS.md (the cross-iteration memory artifact).
+          const readIfPresent = async (name: string): Promise<string | null> => {
+            if (!listed.files.includes(name)) return null;
+            const r = await wsClient.read(ws, name);
+            return 'error' in r ? null : r.content;
+          };
+          const [plan, learnings] = await Promise.all([readIfPresent('PLAN.md'), readIfPresent('LEARNINGS.md')]);
+          return { files: listed.files, plan, learnings };
         }
       : undefined;
 
@@ -132,7 +142,7 @@ export class OfficeRoom extends Room<{ state: OfficeState }> {
       : undefined;
 
     this.conversation = new ConversationManager({
-      roster: ROSTER,
+      roster,
       bodies: this.npcs,
       broadcastChat: (zone, from, text) => this.broadcastChatToZone(zone, from, text),
       log: (level, text) => this.serverLog(level, text),
@@ -153,6 +163,9 @@ export class OfficeRoom extends Room<{ state: OfficeState }> {
       workZone: OFFICE_WORK_ZONE,
       // F10 — the injected open-project action (undefined ⇒ feature off, tool not offered).
       openProject,
+      // F11 — parallel WORK fan-out (opt-in). Cap defaults to min(4, #workers) in the manager.
+      parallelEnabled,
+      parallelMax: process.env.PARALLEL_MAX !== undefined ? Number(process.env.PARALLEL_MAX) : undefined,
       // F9 — when a round settles (any path), the autopilot re-arms its cooldown.
       onRoundSettled: () => this.autopilot.roundSettled(),
     });

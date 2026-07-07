@@ -62,7 +62,7 @@ async function scenarioStaffingAndSnapshot(): Promise<void> {
     reads++;
     // The board CHANGES mid-round (read #2 onward shows a ticked task) — the engine
     // must see the fresh state, or workers would re-pick done tasks.
-    return { files: ['PLAN.md', 'fib.py'], plan: reads === 1 ? '- [ ] tarea A' : '- [x] tarea A' };
+    return { files: ['PLAN.md', 'fib.py'], plan: reads === 1 ? '- [ ] tarea A' : '- [x] tarea A', learnings: null };
   };
   const cm = new ConversationManager({
     roster: ROSTER, bodies: lobbyBodies(),
@@ -120,7 +120,7 @@ async function scenarioBounds(): Promise<void> {
     roster: ROSTER, bodies: lobbyBodies(),
     broadcastChat: () => {}, log: () => {},
     turnEngine: recordingEngine(1, seen),
-    readWorkspace: async () => ({ files: manyFiles, plan: bigPlan }),
+    readWorkspace: async () => ({ files: manyFiles, plan: bigPlan, learnings: null }),
     turnDelayMs: 0,
   });
   cm.seed('lobby', 'tema', 'Albert');

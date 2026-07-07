@@ -59,6 +59,37 @@ rung — memoria por artefacto compartida; B2 la individualiza y le añade refle
 - Es también el momento natural de añadir **Postgres** (el roadmap lo tenía diferido "cuando
   haya estado que persistir" — esto es ese estado).
 
+#### B2.0 — F12: memoria por reflexión / gestión de contexto (enfoque C) ⭐ precursor de B2
+
+**El problema (visto al construir F11):** el snapshot inyectado (`PLAN.md`/`LEARNINGS.md`) se
+trunca por CARACTERES (caps fijos, ~4000), y el TRANSCRIPT crece sin límite dentro de una ronda.
+Ni respeta la ventana del modelo (una sesión autónoma larga puede DESBORDARLA) ni evita perder
+el final de un fichero grande. Es aceptable para las demos (ficheros diminutos) pero es un techo.
+
+**El reencuadre clave:** el DISCO es la fuente de verdad (los ficheros persisten completos,
+siempre); el CONTEXTO del LLM es solo memoria de TRABAJO, acotada por la ventana. Truncar =
+pérdida en acantilado. **Reflexión = compresión** (resumir lo viejo con una llamada al modelo) =
+pérdida graciosa: mantiene el sentido, suelta el detalle, y como el original está en disco, un
+agente **siempre puede re-leer el fichero**. Así que "no perdemos datos" es cierto a nivel de
+disco; solo se comprime la representación en contexto, de forma reversible.
+
+**El mecanismo (F12):**
+- **Budget de tokens** derivado de la ventana del modelo (env `MODEL_CONTEXT_TOKENS`, reservar
+  salida). El prompt (persona + protocolo + snapshot + transcript) se ciñe a él.
+- Al pasarse, **recortar/plegar el TRANSCRIPT viejo primero** (una llamada de reflexión que lo
+  resume a "lo que llevamos"), NO el `PLAN`/`LEARNINGS` — la pizarra es la fuente de verdad
+  (perderla = re-trabajo), el chat viejo es lo más barato de comprimir.
+- `LEARNINGS.md` como **resumen rodante** (reflexión periódica: cada N rondas, condensar).
+- El snapshot pasa de truncado-por-chars a **extracción estructurada** cuando haga falta (solo
+  tareas `- [ ]` pendientes + contadores; últimos N learnings) para respetar el budget sin perder
+  la señal accionable.
+
+**Relación con B2:** es el mecanismo de reflexión/compresión de B2, pero aplicado al problema de
+CONTEXTO (no a la memoria episódica por agente). F12 es el precursor natural de B2 (mismo
+motor de reflexión; B2 lo individualiza por agente y le añade el memory stream). **Decisión
+(2026-07-08): diferido — queda en el roadmap, no se implementa con F11.** F11 cierra con el
+snapshot acotado por chars (suficiente para las demos actuales).
+
 ### B3. F9 — Interoperabilidad: la oficina como servidor MCP / agente A2A
 
 MCP (agente→tool, "vertical") y A2A v1.0 (agente→agente, "horizontal") son los dos estándares

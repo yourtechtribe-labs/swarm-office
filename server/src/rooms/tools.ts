@@ -62,6 +62,12 @@ export const DO_WORK = 'do_work';
  *  through `executeToolCall`. Offered to the model ONLY when the feature is wired (opt-in). */
 export const OPEN_PROJECT = 'open_project';
 
+/** F11 — the tool a LEAD calls to HAND OUT independent tasks that run IN PARALLEL: the team's
+ *  workers each take one and do_work them CONCURRENTLY (a fan-out), instead of one-per-turn.
+ *  Handled specially by the manager (it runs the concurrent batch), not `executeToolCall`.
+ *  Offered ONLY when the parallel feature is wired AND the speaker is the lead (opt-in). */
+export const DELEGATE_PARALLEL = 'delegate_parallel';
+
 /** The OpenAI-shaped definitions sent to the gateway as `tools`. Kept minimal for v1
  *  (spec §4.7/§8). Descriptions are in Spanish to match the agents' register. */
 export const TOOL_DEFS: ToolDef[] = [
@@ -138,6 +144,36 @@ export const OPEN_PROJECT_DEF: ToolDef = {
         brief: { type: 'string', description: 'objetivo del proyecto en una frase' },
       },
       required: ['name', 'brief'],
+    },
+  },
+};
+
+/** F11 — the `delegate_parallel` definition, kept SEPARATE from `TOOL_DEFS` so it is only
+ *  added to a live turn's tool list when the office wired the fan-out (opt-in via
+ *  `OFFICE_PARALLEL`) AND the speaker is the lead. The card TEACHES the capability: hand out
+ *  SEVERAL independent tasks at once, ONE FILE PER TASK (concurrent writers are safe only on
+ *  different files — the disjoint-file contract), and they run at the same time. Deliberately
+ *  a flat `string[]` of goals (robust for a small model); the manager assigns them to workers. */
+export const DELEGATE_PARALLEL_DEF: ToolDef = {
+  type: 'function',
+  function: {
+    name: DELEGATE_PARALLEL,
+    description:
+      'Reparte VARIAS tareas INDEPENDIENTES para que el equipo las haga A LA VEZ (en paralelo), ' +
+      'en vez de una por turno. Úsalo SOLO como LEAD cuando el trabajo se pueda dividir en piezas ' +
+      'que NO dependen entre sí. REGLA: cada tarea debe escribir un FICHERO DISTINTO (dos tareas ' +
+      'no pueden tocar el mismo fichero a la vez). Indica cada tarea como una frase con su objetivo ' +
+      'y su fichero (p. ej. "crear ciencies.html con la info de la facultad de Ciencias").',
+    parameters: {
+      type: 'object',
+      properties: {
+        tasks: {
+          type: 'array',
+          items: { type: 'string', description: 'una tarea independiente, con su fichero destino' },
+          description: 'lista de tareas independientes a ejecutar en paralelo (una por fichero)',
+        },
+      },
+      required: ['tasks'],
     },
   },
 };
