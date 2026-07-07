@@ -60,21 +60,39 @@ export class ProjectRegistry {
    *  each so archiving can free exactly that slot (not "the last one"). */
   private readonly projects: { zone: Zone; slot: number }[] = [];
 
+  /** PERF — the composed live list + its id set are CACHED, rebuilt ONLY when a project
+   *  opens/archives (seconds-to-minutes apart), never on read. `zones()` sits on the hottest
+   *  paths — membership per player move (OfficeRoom onMove) and per NPC tick (NpcController
+   *  update, ~10 Hz × roster) plus the allow-list per `/ws/` request — so re-spreading
+   *  BASE_ZONES + mapping the projects on every call was pure young-gen churn. The cached array
+   *  is handed out BY REFERENCE: every caller (zoneAt, NpcController's find, the join broadcast)
+   *  only READS it, so a shared reference is safe (and Colyseus serializes the broadcast copy). */
+  private live: Zone[] = [...BASE_ZONES];
+  private liveIds: Set<string> = new Set(BASE_ZONES.map((z) => z.id));
+
+  /** Recompute the cached live list + id set from BASE_ZONES + the open projects. Called once
+   *  per open/archive — the ONLY moments the set of live zones changes. */
+  private rebuild(): void {
+    this.live = [...BASE_ZONES, ...this.projects.map((p) => p.zone)];
+    this.liveIds = new Set(this.live.map((z) => z.id));
+  }
+
   /** The full live office = permanent building + open project rooms. This is what
-   *  membership, the site allow-list, and the client render must read (not BASE_ZONES). */
+   *  membership, the site allow-list, and the client render must read (not BASE_ZONES).
+   *  Returns the cached reference — READ-ONLY for callers (see the cache note above). */
   zones(): Zone[] {
-    return [...BASE_ZONES, ...this.projects.map((p) => p.zone)];
+    return this.live;
   }
 
   /** Live allow-list of zone ids — the site handler consults this so a dynamic project id
    *  is servable while it exists and 404s once archived. */
   zoneIds(): Set<string> {
-    return new Set(this.zones().map((z) => z.id));
+    return this.liveIds;
   }
 
   /** True if `id` is any live zone (base or project). */
   has(id: string): boolean {
-    return this.zones().some((z) => z.id === id);
+    return this.liveIds.has(id);
   }
 
   /** The lowest free slot index in the project wing, or null if the office is full. Frees
@@ -118,6 +136,7 @@ export class ProjectRegistry {
       pcs: rect.pcs,
     };
     this.projects.push({ zone, slot });
+    this.rebuild(); // the live set changed → refresh the cached zones()/zoneIds()
     return { zone };
   }
 
@@ -131,6 +150,7 @@ export class ProjectRegistry {
     const idx = this.projects.findIndex((p) => p.zone.id === id);
     if (idx < 0) return null;
     const [removed] = this.projects.splice(idx, 1);
+    this.rebuild(); // the live set changed → refresh the cached zones()/zoneIds()
     return removed.zone;
   }
 }
