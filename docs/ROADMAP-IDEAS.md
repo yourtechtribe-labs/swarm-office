@@ -90,6 +90,34 @@ motor de reflexión; B2 lo individualiza por agente y le añade el memory stream
 (2026-07-08): diferido — queda en el roadmap, no se implementa con F11.** F11 cierra con el
 snapshot acotado por chars (suficiente para las demos actuales).
 
+#### B2.1 — El RETROSPECTIVO: el entorno aprende su propia METODOLOGÍA ⭐ (self-improving org)
+
+**La idea (2026-07-08):** tras una ronda o al cerrar un proyecto, un agente RETROSPECTIVO
+(rol nuevo, o una fase) que NO revisa el artefacto (eso es el critic) sino el **PROCESO**:
+analiza los logs de la ronda (transcript, eventos de trabajo, tiempos, quién hizo qué),
+revisa el resultado final, y responde: ¿se siguieron las best practices? ¿se abrió sala por
+proyecto, se repartió bien en paralelo, se escribieron los learnings? ¿dónde se perdió tiempo
+o hubo re-trabajo? ¿cómo se podría MEJORAR LA METODOLOGÍA la próxima vez? Reporta sus
+conclusiones **al LEAD** (p. ej. en un `METHODOLOGY.md` / `RETRO.md`), y el lead las lee al
+arrancar la siguiente iteración o proyecto.
+
+**Por qué es distinto de lo que ya hay:**
+- **critic (F7)** revisa el ARTEFACTO ("¿la web está bien?"). El retrospectivo revisa el
+  TRABAJO ("¿trabajamos bien?").
+- **LEARNINGS.md (F11)** son hechos del proyecto ("el verde es #007A3D"). El retrospectivo
+  produce mejoras de PROCESO ("la próxima vez abrid la sala ANTES de planificar", "el fan-out
+  salió a 1 tarea — dad ejemplos de formato al delegar").
+- **B2/F12** es memoria/compresión de contexto. Esto es meta-aprendizaje: el entorno **mejora
+  cómo funciona**, no solo qué recuerda.
+
+**El efecto (el fondo):** la oficina deja de ser estática y se vuelve un **organismo que
+aprende y crece con el tiempo** — cada proyecto la hace un poco mejor en su forma de trabajar,
+porque el procedimiento del lead (hoy hints fijos en el prompt) pasa a **evolucionar desde la
+experiencia acumulada**. Es el puente natural entre B2 (memoria), B4 (normas emergentes) y una
+oficina que se auto-mejora. Requiere B2 (dónde persistir la metodología) + observabilidad (B5,
+los logs que analiza). **Diferido — roadmap.** Encaja como fase final del sprint de F11 cuando
+exista la infra de memoria.
+
 ### B3. F9 — Interoperabilidad: la oficina como servidor MCP / agente A2A
 
 MCP (agente→tool, "vertical") y A2A v1.0 (agente→agente, "horizontal") son los dos estándares
