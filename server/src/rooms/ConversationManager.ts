@@ -261,6 +261,19 @@ const PARALLEL_LEAD_HINT =
   'LA VEZ, en vez de una por turno. Tras cada tanda, cuando haya aprendizajes útiles, pide que ' +
   'se resuman en LEARNINGS.md (do_work) para que el equipo no repita errores en la siguiente ronda.';
 
+/** F10→F11 — the LEAD's PROCEDURE for separating work into spaces (best practice), appended
+ *  only when open_project is wired. This is what makes the lead "know how to do it right"
+ *  instead of waiting for the human to spell it out: a NEW, distinct project gets its OWN room
+ *  (its own repo + PC), so work and responsibilities stay separated per project. One project =
+ *  one room. Placed BEFORE the parallel hint so the composed lead protocol reads as a sequence:
+ *  open the space → plan inside it → split into independent tasks → delegate (in parallel). */
+const OPEN_PROJECT_LEAD_HINT =
+  'ESPACIOS DE TRABAJO (procedimiento): cuando el equipo arranque un proyecto NUEVO y distinto, ' +
+  'tu PRIMERA acción debe ser abrir una SALA dedicada con open_project — así ese proyecto vive ' +
+  'en su propio espacio (repo + PC), separado del repo de casa y de otros proyectos. Planifica ' +
+  '(PLAN.md) y haz que el equipo trabaje DENTRO de esa sala. Regla: un proyecto = una sala. Si ' +
+  'ya estáis trabajando en una sala/proyecto, NO abras otra: sigue en ella.';
+
 /** F7 — prompt-cost bounds for the injected snapshot: the plan is clipped and the file
  *  list capped, mirroring F6's WS_VIEW_MAX stance (bounded payloads, A06 hygiene). A
  *  truncation marker keeps the model aware it sees a partial board. */
@@ -547,8 +560,23 @@ export class ConversationManager {
       // lead can delegate, and only when the feature is on (the tool isn't even offered else).
       const delegateCall = result.toolCalls.find((c) => c.name === DELEGATE_PARALLEL);
       if (delegateCall && this.parallelEnabled && agent.role === 'lead') {
-        const raw = Array.isArray(delegateCall.args.tasks) ? delegateCall.args.tasks : [];
-        const goals = raw.map((t) => String(t ?? '').trim()).filter(Boolean).slice(0, 8); // bound the batch
+        // TOLERANT PARSE (the F4b lesson: small models don't always honor the schema): `tasks`
+        // should be a string[], but a small model often sends a single delimited STRING (or a
+        // JSON string) instead. Accept an array, a newline/semicolon-delimited string, or a
+        // JSON-encoded array — anything else yields no tasks (logged, degrades to a serial turn).
+        const rawTasks = delegateCall.args.tasks;
+        let list: unknown[] = [];
+        if (Array.isArray(rawTasks)) list = rawTasks;
+        else if (typeof rawTasks === 'string') {
+          const s = rawTasks.trim();
+          try {
+            const parsed = JSON.parse(s); // "[\"a\", \"b\"]" → the array the model meant
+            list = Array.isArray(parsed) ? parsed : s.split(/[\n;]+/);
+          } catch {
+            list = s.split(/[\n;]+/); // plain delimited string ("crear a.html\ncrear b.html")
+          }
+        }
+        const goals = list.map((t) => String(t ?? '').trim()).filter(Boolean).slice(0, 8); // bound the batch
         // The worker-role agents do the tasks; if the roster has none, the lead does them.
         const workers = this.participants.filter((a) => a.role === 'worker');
         const doers = workers.length > 0 ? workers : [agent];
@@ -806,12 +834,14 @@ export class ConversationManager {
     // F7 — system prompt layering, one concern per layer (see ROLE_PROTOCOL header):
     //   persona (WHO) + role protocol (TEAM JOB, normal turns only — a conclusion is a
     //   plain decision line) + turn protocol (HOW a turn works) + snapshot (THE BOARD).
-    // F11 — the lead gets the parallel-sprint hint appended, but only when the fan-out is on
-    // (so a serial office never mentions a tool that isn't offered).
-    const roleProtocol =
-      this.parallelEnabled && agent.role === 'lead'
-        ? `${ROLE_PROTOCOL[agent.role]}\n\n${PARALLEL_LEAD_HINT}`
-        : ROLE_PROTOCOL[agent.role];
+    // F10/F11 — the lead's protocol composes the SPRINT PROCEDURE from the features that are
+    // wired, so it only ever mentions tools it actually has (a serial/no-projects office never
+    // sees them). Order matters — it reads as a sequence: open a space → plan → parallel delegate.
+    let roleProtocol = ROLE_PROTOCOL[agent.role];
+    if (agent.role === 'lead') {
+      if (this.openProjectFn) roleProtocol += `\n\n${OPEN_PROJECT_LEAD_HINT}`;
+      if (this.parallelEnabled) roleProtocol += `\n\n${PARALLEL_LEAD_HINT}`;
+    }
     const protocol = mode === 'conclude' ? CONCLUSION_PROTOCOL : `${roleProtocol}\n\n${TURN_PROTOCOL}`;
     const system = context ? `${agent.persona}\n\n${protocol}\n\n${context}` : `${agent.persona}\n\n${protocol}`;
     const messages: ChatMessage[] = [
