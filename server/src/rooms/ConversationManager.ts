@@ -1,6 +1,6 @@
 import { gatewayConfigured, gatewayChat, type ChatMessage } from './miaGateway';
 import type { AgentConfig, AgentRole } from '../agents/roster';
-import { TOOL_DEFS, YIELD_TURN, DO_WORK, executeToolCall, type AgentBody, type ToolContext } from './tools';
+import { TOOL_DEFS, OPEN_PROJECT_DEF, YIELD_TURN, DO_WORK, OPEN_PROJECT, executeToolCall, type AgentBody, type ToolContext } from './tools';
 import type { WorkClient } from './workClient';
 
 // Re-export the body contract so callers (and the probe) get it from the manager, even
@@ -139,6 +139,12 @@ type ManagerOpts = {
    *  turn. Default 'desks'. The ROUND's zone (chat delivery, quorum) is independent: you
    *  discuss where you are, you work at the desks — like a real office. */
   workZone?: string;
+  /** F10: the injected "open a project room" action. When an agent calls the `open_project`
+   *  tool the manager delegates here; the office does the impure part (validate via the
+   *  ProjectRegistry, mkdir the workspace, broadcast `zone-added`) and returns the new zone
+   *  id, or a rejection note. Absent ⇒ the tool is not offered and a call degrades to a note
+   *  (the feature is opt-in). Injected the same way `workClient` is, so the probe stubs it. */
+  openProject?: (name: string, brief: string, byRole: string) => { zone: string } | { error: string };
   /** F9: called when a round has FULLY settled (any exit path — consensus, stop, backstop,
    *  error). The Autopilot hooks this to re-arm its cooldown; injected as a callback so the
    *  manager stays autonomy-agnostic (it doesn't know the autopilot exists). */
@@ -255,8 +261,15 @@ export class ConversationManager {
   private readonly onWorkspaceChanged?: (zone: string) => void;
   /** F7 — the snapshot reader (read-side of stigmergy); absent ⇒ no context injected. */
   private readonly readWorkspace?: (zone: string) => Promise<WorkspaceSnapshot>;
-  /** F9 — the office's work zone (shared repo + where working bodies go). */
-  private readonly workZone: string;
+  /** F9→F10 — the ACTIVE project zone: where do_work writes, what the F7 snapshot reads,
+   *  and where the working body walks. F9 fixed this to the office repo ('desks'); F10 makes
+   *  it MUTABLE — `open_project` points it at a freshly-created project room, so the team's
+   *  work moves there. Defaults to the home repo, so with no project open behavior is F9. */
+  private activeProjectZone: string;
+  /** F10 — the office's HOME work zone (the default active project + the archive fallback). */
+  private readonly homeZone: string;
+  /** F10 — the injected open-project action (impure part lives in the office). */
+  private readonly openProjectFn?: (name: string, brief: string, byRole: string) => { zone: string } | { error: string };
   /** F9 — settled-round hook (the autopilot's re-arm signal). */
   private readonly onRoundSettled?: () => void;
   /** Abort handle for an in-flight work turn (so a human STOP tears it down). */
@@ -292,7 +305,9 @@ export class ConversationManager {
     this.zoneWorkspace = opts.zoneWorkspace ?? ((zone) => `/tmp/office-ws/${zone}`);
     this.onWorkspaceChanged = opts.onWorkspaceChanged;
     this.readWorkspace = opts.readWorkspace;
-    this.workZone = opts.workZone ?? 'desks';
+    this.homeZone = opts.workZone ?? 'desks';
+    this.activeProjectZone = this.homeZone;
+    this.openProjectFn = opts.openProject;
     this.onRoundSettled = opts.onRoundSettled;
     // Pick the turn source ONCE: an explicit override (probe/test) wins; otherwise the
     // live gateway if it's configured, else the scripted fallback (off-VPN runtime).
@@ -303,6 +318,20 @@ export class ConversationManager {
   /** True while a round is in progress. */
   get isRunning(): boolean {
     return this.running;
+  }
+
+  /** F10 — the zone whose workspace is the team's CURRENT focus (home repo by default, a
+   *  project room after `open_project`). The office reads it to resolve what a PC standing
+   *  OUTSIDE a work zone (lobby/kitchen/meeting) should show, and where autonomy points. */
+  get workspaceZone(): string {
+    return this.activeProjectZone;
+  }
+
+  /** F10 — a project room was archived (human `/archive`). If it was the team's active
+   *  project, fall the focus back to the home repo so the next work turn writes somewhere
+   *  that still exists (a stranded active zone would point do_work at a removed room). */
+  onZoneArchived(id: string): void {
+    if (this.activeProjectZone === id) this.activeProjectZone = this.homeZone;
   }
 
   /** Resolve once the current round (if any) has fully ended. */
@@ -414,6 +443,33 @@ export class ConversationManager {
       const result = await this.engine(agent, this.transcript, 'turn', context);
       turnIndex++;
       const roundMs = Date.now() - roundStart;
+
+      // F10 — if the agent (a lead) decided to OPEN A PROJECT ROOM, do it BEFORE work:
+      // opening reassigns the active project zone, so any do_work this or next turn lands in
+      // the new room. It's a real contribution (a delegation act) → resets the pass streak.
+      // The impure part (create zone, mkdir, broadcast) is the injected office action; here
+      // we only flip the active zone and announce it, or surface the rejection note.
+      const openCall = result.toolCalls.find((c) => c.name === OPEN_PROJECT);
+      if (openCall && this.openProjectFn) {
+        const name = String(openCall.args.name ?? '');
+        const brief = String(openCall.args.brief ?? '');
+        const res = this.openProjectFn(name, brief, agent.role);
+        if ('zone' in res) {
+          this.activeProjectZone = res.zone;
+          consecutivePasses = 0;
+          noProgress = 0;
+          const line = `He abierto la sala «${name.trim().slice(0, 40)}» para el proyecto. Trabajemos ahí: ${brief.trim().slice(0, 120)}`;
+          this.transcript.push({ from: agent.key, name: agent.name, text: line });
+          this.broadcastChat(this.zone, agent.key, line);
+          this.log('info', `🏗️ turn ${turnIndex} · ${agent.name} abrió la sala "${res.zone}"`);
+        } else {
+          this.log('warn', `🏗️ turn ${turnIndex} · ${agent.name} · open_project ${res.error}`);
+        }
+        lastSpeaker = agent;
+        if (this.stopped) break;
+        if (this.turnDelayMs > 0) await delay(this.turnDelayMs);
+        continue;
+      }
 
       // F5 — if the agent decided to DO work, this turn IS the work turn: delegate the
       // goal to the harness (a sandboxed ReAct loop), stream its tool-calls to the log,
@@ -528,9 +584,9 @@ export class ConversationManager {
   private async fetchTurnContext(): Promise<string | null> {
     if (!this.readWorkspace) return null;
     try {
-      // F9 — the board is the OFFICE repo (work zone), not the conversation's zone: the
-      // team discusses in the lobby but the artifacts live at the desks.
-      return renderSnapshot(await this.readWorkspace(this.workZone));
+      // F9 — the board is the active work repo, not the conversation's zone: the team
+      // discusses in the lobby but the artifacts live at the desks (F10: or a project room).
+      return renderSnapshot(await this.readWorkspace(this.activeProjectZone));
     } catch (err) {
       this.log('warn', `⚠️ snapshot del workspace falló: ${(err as Error).message}`);
       return SNAPSHOT_UNAVAILABLE;
@@ -556,13 +612,13 @@ export class ConversationManager {
     // finally covers degrade/abort paths, so a failed work turn can't strand the body).
     // Purely visual: chat delivery stays keyed to the ROUND's zone via broadcastChat.
     const body = this.bodies.get(agent.key);
-    body?.moveToZone(this.workZone);
+    body?.moveToZone(this.activeProjectZone);
     try {
       this.workAbort = new AbortController();
       const res = await this.workClient(
-        // F9 — work writes to the OFFICE repo (work-zone workspace), wherever the round
-        // was seeded: one team, one shared drive, and the desks PCs always show the build.
-        { agentKey: agent.key, goal, workspace: this.zoneWorkspace(this.workZone), model: this.workModel },
+        // F9→F10 — work writes to the ACTIVE work repo (home 'desks' by default, or the
+        // open project room): one team, one drive per project, and that room's PC shows it.
+        { agentKey: agent.key, goal, workspace: this.zoneWorkspace(this.activeProjectZone), model: this.workModel },
         (e) => {
           if (e.kind === 'tool') this.log('info', `   🔧 ${e.name}: ${e.output.replace(/\s+/g, ' ').slice(0, 120)}`);
           else if (e.kind === 'error') this.log('warn', `   ⚠️ trabajo: ${e.message}`);
@@ -587,7 +643,7 @@ export class ConversationManager {
       this.broadcastChat(this.zone, agent.key, line);
       // F6 — the work turn wrote/edited files in the office repo; nudge clients to refresh
       // the explorer tree (push beats polling: we know exactly when it changed).
-      this.onWorkspaceChanged?.(this.workZone);
+      this.onWorkspaceChanged?.(this.activeProjectZone);
     } finally {
       body?.moveToZone(this.zone); // back to the conversation, whatever happened
     }
@@ -618,7 +674,12 @@ export class ConversationManager {
     try {
       // F4b — offer tools only on a NORMAL turn; a conclusion is pure text (we want a
       // decision line, not an action). The model may answer with text, tool calls, or both.
-      const reply = await gatewayChat(messages, this.toolsEnabled && mode === 'turn' ? { tools: TOOL_DEFS } : undefined);
+      // F10 — add `open_project` to the offered tools ONLY when the office wired the action
+      // (opt-in) AND the speaker is the LEAD (only a lead opens rooms — no point tempting a
+      // worker with a tool its role can't use). This keeps the tool list honest per turn.
+      const tools =
+        this.openProjectFn && agent.role === 'lead' ? [...TOOL_DEFS, OPEN_PROJECT_DEF] : TOOL_DEFS;
+      const reply = await gatewayChat(messages, this.toolsEnabled && mode === 'turn' ? { tools } : undefined);
       return { text: reply.content, toolCalls: reply.toolCalls.map((c) => ({ name: c.name, args: c.args })) };
     } catch (err) {
       this.log('warn', `⚠️ gateway falló → turno scripted: ${(err as Error).message}`);

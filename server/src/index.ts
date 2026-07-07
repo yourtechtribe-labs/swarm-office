@@ -2,6 +2,7 @@ import config, { listen } from '@colyseus/tools';
 import cors from 'cors';
 import type { Request, Response } from 'express';
 import { OfficeRoom } from './rooms/OfficeRoom';
+import { projectRegistry } from './rooms/projects';
 import { workWsRoot } from './rooms/workspacePaths';
 import { makeSiteHandler } from './web/siteHandler';
 
@@ -57,7 +58,10 @@ listen(
       // The handler is plain-node (probeable without express) and owns the whole
       // security policy: zone allow-list, containment, CSP sandbox, size cap.
       // (Prod note, SPEC §6: behind Traefik this route can move to the proxy later.)
-      app.use('/ws', makeSiteHandler(workWsRoot));
+      // F10 — the allow-list is the LIVE office (base zones + open project rooms), read
+      // per request from the server-global registry, so `/ws/<project-id>/` works the
+      // moment a project room opens and 404s the moment it's archived.
+      app.use('/ws', makeSiteHandler(workWsRoot, () => projectRegistry.zoneIds()));
     },
 
     beforeListen: () => {

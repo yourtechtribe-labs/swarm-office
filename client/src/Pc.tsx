@@ -25,9 +25,11 @@ import './Pc.css';
  *     office → harness proxy): same containment, same live ws-changed refresh as the
  *     top-bar explorer. One files pipeline to maintain, not two.
  *
- * WHICH ZONE? The scene guarantees you were standing NEXT TO the PC when E fired, so
- * you are inside its zone — and the office resolves ws-* requests by YOUR zone. The
- * iframe URL uses the explicit zone id from 'pc-open' (static route needs it).
+ * WHICH ZONE? The scene guarantees you were standing NEXT TO the PC when E fired, so you
+ * are inside its zone — and the office resolves ws-* requests by YOUR presence zone. F10:
+ * a project room's PC shows THAT project, the desks (home) PC the home repo; the iframe URL
+ * uses the explicit zone id from 'pc-open' (the static route needs it), the Files app keys
+ * off server-side presence — both land on the same repo because you stand where the PC is.
  */
 
 /** The desktop's installed apps — the seam future apps plug into. */

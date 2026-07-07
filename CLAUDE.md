@@ -102,8 +102,21 @@ chains deliver → self-review → iterate → next. Rails (all v1): opt-in
 (`OFFICE_AUTONOMY=1` / `/auto on`), cooldown (`AUTOPILOT_COOLDOWN_MS`), round cap
 (`AUTOPILOT_MAX_ROUNDS`, default 25), `/stop` = full brake, no gateway ⇒ no autonomy.
 Spec: `docs/specs/F9-autonomous-office/`.
-**Next:** F3 scale (SFU + TURN + video); deferred F2.x = NPC voice; ideas backlog in
-`docs/ROADMAP-IDEAS.md` (memory/reflection, office-as-MCP, emergent-society metrics).
+
+**F10 — the generative office (in progress):** the world becomes RUNTIME state — a `lead`
+agent opens a project ROOM on demand (`open_project` tool): a dynamic zone appears (its own
+workspace + PCs), and the team's work moves there, browsable at its own PC / `/ws/<proj-id>/`.
+Un-collapses F9's single pointer into `activeProjectZone` (where agents work, their choice)
++ `viewZone` (what a PC shows, the human's position — walk into a room, its PC shows that
+project). Zones are a live registry (`server/src/rooms/projects.ts`, a server-global singleton)
+pushed as `zone-added`/`zone-removed` deltas (NOT schema fields — the version-locked wire
+protocol is untouched). Rails mirror F9: opt-in (`OFFICE_PROJECTS=1`, or autonomy-on), project
+cap (`MAX_PROJECTS`, default 3), lead-only creation, human-only `/archive <name>` (agents
+create, only a human destroys), slug sanitation of the untrusted project name. **v1 isolates
+FILES per room (free), NOT execution** — real per-project execution sandbox (bubblewrap/
+containers on a Linux worker) is the planned **F11**. Spec: `docs/specs/F10-generative-office/`.
+**Next:** F11 execution sandbox; F3 scale (SFU + TURN + video); deferred F2.x = NPC voice;
+ideas backlog in `docs/ROADMAP-IDEAS.md` (memory/reflection, office-as-MCP, emergent society).
 
 **Gateway env (F2b):** `MIA_GATEWAY_URL/_AUTH/_MODEL/_INSECURE_TLS` in `server/.env`
 (gitignored; see `.env.example`). Current target = UAB DCC `lis-2.uab.cat` vLLM

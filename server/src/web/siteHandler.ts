@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
-import { ZONES } from '../rooms/zones';
 
 /**
  * ═══════════════════════════════════════════════════════════════════════════
@@ -65,11 +64,15 @@ const MIME: Record<string, string> = {
   '.ico': 'image/x-icon',
 };
 
-const ZONE_IDS = new Set(ZONES.map((z) => z.id));
-
 /** Build the handler for a given workspace root. Returns a plain node handler —
- *  see the header for why. */
-export function makeSiteHandler(root: string) {
+ *  see the header for why.
+ *
+ *  F10 — the zone allow-list is now INJECTED as a live provider, not a static Set: project
+ *  rooms are created at runtime (see projects.ts), so a valid zone id is whatever is OPEN
+ *  right now. `zoneIds()` is called per request (cheap: a Set over a handful of zones) so a
+ *  just-opened project is instantly servable and an archived one 404s. Same policy as
+ *  before (only real zones), just against the live set instead of a compile-time constant. */
+export function makeSiteHandler(root: string, zoneIds: () => Set<string>) {
   return function siteHandler(req: IncomingMessage, res: ServerResponse): void {
     const fail = (code: number, msg: string): void => {
       res.writeHead(code, { 'Content-Type': 'text/plain; charset=utf-8' }).end(msg);
@@ -88,7 +91,7 @@ export function makeSiteHandler(root: string) {
     }
     const segments = decoded.split('/').filter(Boolean);
     const zone = segments.shift() ?? '';
-    if (!ZONE_IDS.has(zone)) return fail(404, `zona desconocida "${zone}"`);
+    if (!zoneIds().has(zone)) return fail(404, `zona desconocida "${zone}"`);
 
     const zoneDir = path.resolve(root, zone);
     const rel = segments.join('/') || 'index.html';

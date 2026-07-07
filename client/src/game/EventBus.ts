@@ -57,9 +57,15 @@ export interface SwarmEvents {
    * SEPARATE channel from chat so it never renders as a chat line: `/seed <topic>`
    * starts/re-seeds a round, `/stop` halts it. The scene relays it to the server's
    * `agent-cmd` message, where the ConversationManager (and server-side validation) live.
+   * F10 — `/archive <name>` closes a project room (a human-only teardown; agents open
+   * rooms via the open_project tool, only a person removes one).
    */
   'agent-command': (
-    cmd: { kind: 'seed'; topic: string } | { kind: 'stop' } | { kind: 'auto'; on: boolean },
+    cmd:
+      | { kind: 'seed'; topic: string }
+      | { kind: 'stop' }
+      | { kind: 'auto'; on: boolean }
+      | { kind: 'archive'; name: string },
   ) => void;
   /**
    * scene → React: a chat line arrived (self = our own message, echoed back).

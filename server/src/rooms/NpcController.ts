@@ -1,5 +1,6 @@
 import { Player } from './schema/Player';
-import { ZONES, zoneAt, type Zone } from './zones';
+import { zoneAt, type Zone } from './zones';
+import { projectRegistry } from './projects';
 import type { OfficeState } from './schema/OfficeState';
 import type { AgentConfig } from '../agents/roster';
 
@@ -99,7 +100,10 @@ export class NpcController {
   spawn(): void {
     // Resolve the home zone geometry. Fall back to the first zone if the id ever
     // changes in zones.ts so a typo degrades to "spawn somewhere valid", not a crash.
-    this.home = ZONES.find((z) => z.id === this.config.homeZone) ?? ZONES[0];
+    // F10 — home is always a BASE zone, but we resolve against the LIVE office (base +
+    // projects) so the same lookup serves moveToZone below (which may target a project room).
+    const zones = projectRegistry.zones();
+    this.home = zones.find((z) => z.id === this.config.homeZone) ?? zones[0];
 
     const npc = new Player();
     // Start at the zone centre, then wander from there.
@@ -110,7 +114,7 @@ export class NpcController {
     npc.color = this.config.color; // per-agent label tint so humans tell them apart
     // Derive the zone the same way humans do, so the value is authoritative and the
     // zone-scoped chat sees the agent in its home zone with no special-casing.
-    npc.zone = zoneAt(npc.x, npc.y);
+    npc.zone = zoneAt(npc.x, npc.y, projectRegistry.zones());
 
     this.state.players.set(this.config.key, npc);
     this.npc = npc;
@@ -148,7 +152,7 @@ export class NpcController {
     // Recompute zone from the new position (authoritative, same as humans). The
     // wander stays inside the home rect, so this stays the home zone — but we derive
     // it rather than hard-code it, so a future free-roaming NPC just works.
-    this.npc.zone = zoneAt(this.npc.x, this.npc.y);
+    this.npc.zone = zoneAt(this.npc.x, this.npc.y, projectRegistry.zones());
   }
 
   /**
@@ -161,7 +165,9 @@ export class NpcController {
    * zone id so the tool handler can reject the call (untrusted model args, spec §5).
    */
   moveToZone(zoneId: string): boolean {
-    const dest = ZONES.find((z) => z.id === zoneId);
+    // F10 — resolve against the LIVE office so a worker can walk INTO a project room
+    // (its zone exists only at runtime); an unknown/archived id still returns false.
+    const dest = projectRegistry.zones().find((z) => z.id === zoneId);
     if (!dest || !this.npc) return false;
     this.home = dest;
     this.pickNewTarget(); // aim at a point inside the new home zone; update() walks there
@@ -177,12 +183,12 @@ export class NpcController {
    * while avatars trundle back. (Found in the F4b E2E: a 2nd seed found 0 agents.)
    */
   returnHome(): void {
-    const origin = ZONES.find((z) => z.id === this.config.homeZone) ?? this.home;
+    const origin = projectRegistry.zones().find((z) => z.id === this.config.homeZone) ?? this.home;
     this.home = origin;
     if (this.npc) {
       this.npc.x = origin.x + origin.w / 2;
       this.npc.y = origin.y + origin.h / 2;
-      this.npc.zone = zoneAt(this.npc.x, this.npc.y);
+      this.npc.zone = zoneAt(this.npc.x, this.npc.y, projectRegistry.zones());
     }
     this.pickNewTarget();
   }

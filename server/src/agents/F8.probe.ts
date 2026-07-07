@@ -22,6 +22,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { TOOL_DEFS, DO_WORK } from '../rooms/tools';
+import { BASE_ZONES } from '../rooms/zones';
 import { makeSiteHandler } from '../web/siteHandler';
 
 let checks = 0;
@@ -55,7 +56,9 @@ async function main(): Promise<void> {
   fs.writeFileSync(path.join(lobby, 'data.bin'), 'x');
   fs.writeFileSync(path.join(root, 'secret.txt'), 'FUERA DEL ZONE DIR');
 
-  const server = http.createServer(makeSiteHandler(root));
+  // F10 — the allow-list is now injected; the probe serves the base office (lobby is a
+  // real base zone, warehouse is not → still 404). No project rooms in this test.
+  const server = http.createServer(makeSiteHandler(root, () => new Set(BASE_ZONES.map((z) => z.id))));
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const port = (server.address() as { port: number }).port;
 

@@ -72,11 +72,16 @@ export class OfficeScene extends Scene {
   private localStream?: MediaStream;
   /** True after the user joined voice (unlocks mic capture + audio autoplay). */
   private hasJoinedVoice = false;
-  /** F8/F9 — the office's PC workstations, straight from zone DATA (z.pcs — the server
-   *  decides placement: several at the desks, one in the meeting room, none in the
-   *  kitchen). Every PC opens the OFFICE's shared repo (workZone), like a shared drive. */
-  private pcs: { x: number; y: number }[] = [];
-  /** F9 — which zone's workspace is the office repo (pushed via 'office-config'). */
+  /** F8/F9/F10 — the office's PC workstations, straight from zone DATA (z.pcs — the server
+   *  decides placement: several at the desks, one in the meeting room, none in the kitchen,
+   *  one in each project room). Each PC carries its OWN zone id (F10): a project room's PC
+   *  opens that project, the desks PC opens the home repo. */
+  private pcs: { x: number; y: number; zone: string }[] = [];
+  /** F10 — the GameObjects rendered for each zone (rectangle + label + PC icons), keyed by
+   *  zone id, so a project room can be REMOVED from the world when it's archived (destroy
+   *  exactly this zone's objects, not a full re-render). Base zones are tracked here too. */
+  private readonly zoneObjects = new Map<string, GameObjects.GameObject[]>();
+  /** F9 — which zone's workspace is the office HOME repo (pushed via 'office-config'). */
   private workZone = 'desks';
   /** F8 — the floating "E — usar el PC" affordance; ONE text object repositioned over
    *  whichever PC is in range (only one can be, radii don't overlap), hidden otherwise. */
@@ -239,6 +244,11 @@ export class OfficeScene extends Scene {
     // same call stack as the join-resolve wins the race against that in-flight
     // message (the message is still travelling over the wire while this runs).
     room.onMessage('zones', (zones: ZoneView[]) => this.renderZones(zones));
+    // F10 — project rooms appear/disappear at runtime (open_project / archive). These
+    // deltas draw one room or remove one, on top of the join snapshot — the same live model
+    // as presence (onAdd/onRemove of players). No full re-render, so other rooms don't flicker.
+    room.onMessage('zone-added', (z: ZoneView) => this.addZone(z));
+    room.onMessage('zone-removed', (msg: { id: string }) => this.removeZone(msg.id));
     // F9 — the office's config (which zone is the shared repo). Same race note as
     // 'zones': registered synchronously so the in-flight join push can't be missed.
     room.onMessage('office-config', (cfg: { workZone: string }) => {
@@ -356,25 +366,11 @@ export class OfficeScene extends Scene {
    * A Rectangle's origin is its CENTER, so we position it at the rect's midpoint.
    */
   private renderZones(zones: ZoneView[]) {
-    this.zones = zones;
-    for (const z of zones) {
-      this.add
-        .rectangle(z.x + z.w / 2, z.y + z.h / 2, z.w, z.h, z.color, 0.12)
-        .setStrokeStyle(2, z.color, 0.5)
-        .setDepth(1);
-      this.add
-        .text(z.x + 10, z.y + 8, z.name, { fontSize: '20px', color: '#e6edf3' })
-        .setDepth(2);
-
-      // F9 — this zone's PC workstations come as DATA from the server (z.pcs): a real
-      // office doesn't have a computer in the kitchen, and the desks have a row of them.
-      // Every PC is a window onto the SAME office repo (workZone), so placement is pure
-      // world-building — no per-PC wiring.
-      for (const pc of z.pcs ?? []) {
-        this.add.text(pc.x, pc.y, '🖥️', { fontSize: '28px' }).setOrigin(0.5).setDepth(2);
-        this.pcs.push({ x: pc.x, y: pc.y });
-      }
-    }
+    // F10 — a full (re)draw: clear anything already rendered so a re-push can't leak
+    // duplicate rectangles, then add each zone through the SINGLE per-zone path that
+    // `zone-added` also uses. The join snapshot already includes any open project rooms.
+    for (const id of [...this.zoneObjects.keys()]) this.removeZone(id);
+    for (const z of zones) this.addZone(z);
 
     // The one floating affordance, created lazily with the first zones push and
     // repositioned per frame over whichever PC is in range (see update step 8).
@@ -394,6 +390,48 @@ export class OfficeScene extends Scene {
     // movement, so without this one-shot a stationary player who spawned inside a
     // zone would show no zone until they first move. Compute it once now that the
     // geometry exists.
+    this.setLocalZone(this.player.x, this.player.y);
+  }
+
+  /**
+   * F10 — render ONE zone (rectangle + label + its PC icons) and TRACK the objects by zone
+   * id so it can be removed later. This is the single per-zone draw path: the join snapshot
+   * loops it, and a `zone-added` (a project room just opened) calls it once. Idempotent per
+   * id: if the zone is already drawn we skip (a duplicate add would stack rectangles).
+   */
+  private addZone(z: ZoneView) {
+    if (this.zoneObjects.has(z.id)) return;
+    const objs: GameObjects.GameObject[] = [];
+    objs.push(
+      this.add
+        .rectangle(z.x + z.w / 2, z.y + z.h / 2, z.w, z.h, z.color, 0.12)
+        .setStrokeStyle(2, z.color, 0.5)
+        .setDepth(1),
+    );
+    objs.push(this.add.text(z.x + 10, z.y + 8, z.name, { fontSize: '20px', color: '#e6edf3' }).setDepth(2));
+
+    // Each PC comes as DATA (z.pcs) and carries its zone (F10): a project room's PC opens
+    // that project's repo, the desks PC the home repo. A real office doesn't put a computer
+    // in the kitchen — placement is per-zone data, not a rule in code.
+    for (const pc of z.pcs ?? []) {
+      objs.push(this.add.text(pc.x, pc.y, '🖥️', { fontSize: '28px' }).setOrigin(0.5).setDepth(2));
+      this.pcs.push({ x: pc.x, y: pc.y, zone: z.id });
+    }
+    this.zoneObjects.set(z.id, objs);
+    this.zones.push(z);
+  }
+
+  /**
+   * F10 — remove a zone from the world (a project room was archived, or a full re-render is
+   * clearing the board): destroy exactly this zone's GameObjects, drop its PCs, and forget
+   * its geometry. If the local player was standing in it, the next `setLocalZone` (called
+   * here) recomputes membership so the HUD doesn't keep showing a room that's gone.
+   */
+  private removeZone(id: string) {
+    for (const o of this.zoneObjects.get(id) ?? []) o.destroy();
+    this.zoneObjects.delete(id);
+    this.pcs = this.pcs.filter((pc) => pc.zone !== id);
+    this.zones = this.zones.filter((z) => z.id !== id);
     this.setLocalZone(this.player.x, this.player.y);
   }
 
@@ -528,9 +566,13 @@ export class OfficeScene extends Scene {
       else this.pcHint.setVisible(false);
     }
     if (near && !typing && Input.Keyboard.JustDown(this.keyE)) {
-      // F9 — every PC opens the office's shared repo (workZone), not "its" zone: one
-      // team, one drive; the popup + iframe URL key off this.
-      EventBus.emit('pc-open', { zone: this.workZone });
+      // F10 — a PC opens the repo of the ROOM it's in: a project room's PC shows that
+      // project, the desks (home) PC shows the home repo. A PC in a room with no workspace
+      // of its own (the meeting screen) falls back to the home repo (workZone), matching
+      // F9. The iframe URL keys off this; the server ALSO re-derives it from presence, so a
+      // spoofed zone can't read another repo — this value only picks which /ws/<zone>/ to load.
+      const ownsWorkspace = near.zone === this.workZone || near.zone.startsWith('proj-');
+      EventBus.emit('pc-open', { zone: ownsWorkspace ? near.zone : this.workZone });
     }
   }
 }

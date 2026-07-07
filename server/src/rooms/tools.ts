@@ -56,6 +56,12 @@ export const YIELD_TURN = 'yield_turn';
  *  `executeToolCall`. The agent states its own free-form `goal` (emergent agency). */
 export const DO_WORK = 'do_work';
 
+/** F10 — the tool a LEAD calls to OPEN A NEW PROJECT ROOM: a fresh zone appears in the
+ *  world with its own workspace + PC, and the team's do_work moves there. Like do_work, the
+ *  manager handles it specially (it mutates world/room state via an injected action), not
+ *  through `executeToolCall`. Offered to the model ONLY when the feature is wired (opt-in). */
+export const OPEN_PROJECT = 'open_project';
+
 /** The OpenAI-shaped definitions sent to the gateway as `tools`. Kept minimal for v1
  *  (spec §4.7/§8). Descriptions are in Spanish to match the agents' register. */
 export const TOOL_DEFS: ToolDef[] = [
@@ -108,6 +114,33 @@ export const TOOL_DEFS: ToolDef[] = [
     },
   },
 ];
+
+/** F10 — the `open_project` definition, kept SEPARATE from `TOOL_DEFS` so it is only added
+ *  to a live turn's tool list when the office wired the action (opt-in via `OFFICE_PROJECTS`).
+ *  The card TEACHES the capability the F4b/F8 way: the model must KNOW a project room can be
+ *  opened, that it is a LEAD move, and that work then happens THERE — otherwise it never uses
+ *  it. Deliberately does NOT promise execution isolation (v1 sandboxes files, not the run —
+ *  see SPEC Security): the wording is "una sala/espacio propio", not "un sandbox seguro". */
+export const OPEN_PROJECT_DEF: ToolDef = {
+  type: 'function',
+  function: {
+    name: OPEN_PROJECT,
+    description:
+      'Abre una SALA NUEVA en la oficina para un proyecto: aparece un espacio propio en el ' +
+      'mundo, con su propio workspace (repo) y su PC, y a partir de ese momento el trabajo del ' +
+      'equipo (do_work) se hace AHÍ, separado del repo de casa y de otros proyectos. Úsalo SOLO ' +
+      'como LEAD y SOLO al arrancar un proyecto nuevo y distinto (no para cada tarea). Indica un ' +
+      'nombre corto y un objetivo en una frase.',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'nombre corto del proyecto (será el nombre de la sala)' },
+        brief: { type: 'string', description: 'objetivo del proyecto en una frase' },
+      },
+      required: ['name', 'brief'],
+    },
+  },
+};
 
 /** Run a (non-yield) tool call against the world. Returns a short human-readable note
  *  for the server log; throws nothing (a rejected call returns an explanatory note so

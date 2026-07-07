@@ -110,6 +110,13 @@ export function Chat() {
       EventBus.emit('agent-command', { kind: 'auto', on: auto[1].toLowerCase() === 'on' });
       return;
     }
+    // F10 — '/archive <name>' closes a project room (human-only teardown). Parsed like the
+    // others; the server resolves the name to the room id, drops the zone, and keeps files.
+    const archive = text.match(/^\/archive\s+(.+)$/i);
+    if (archive) {
+      EventBus.emit('agent-command', { kind: 'archive', name: archive[1].trim() });
+      return;
+    }
     const seed = text.match(/^\/seed\s+(.+)$/i);
     if (seed) {
       EventBus.emit('agent-command', { kind: 'seed', topic: seed[1].trim() });
@@ -148,7 +155,7 @@ export function Chat() {
           onKeyDown={(e) => {
             if (e.key === 'Escape') inputRef.current?.blur();
           }}
-          placeholder="Press C to chat · /seed <tema> · /stop"
+          placeholder="Press C to chat · /seed <tema> · /auto on|off · /archive <sala> · /stop"
           maxLength={500}
           aria-label="Chat message"
         />
