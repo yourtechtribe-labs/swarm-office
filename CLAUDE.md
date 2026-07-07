@@ -103,7 +103,7 @@ chains deliver → self-review → iterate → next. Rails (all v1): opt-in
 (`AUTOPILOT_MAX_ROUNDS`, default 25), `/stop` = full brake, no gateway ⇒ no autonomy.
 Spec: `docs/specs/F9-autonomous-office/`.
 
-**F10 — the generative office (in progress):** the world becomes RUNTIME state — a `lead`
+**F10 — the generative office (done, live-E2E validated):** the world becomes RUNTIME state — a `lead`
 agent opens a project ROOM on demand (`open_project` tool): a dynamic zone appears (its own
 workspace + PCs), and the team's work moves there, browsable at its own PC / `/ws/<proj-id>/`.
 Un-collapses F9's single pointer into `activeProjectZone` (where agents work, their choice)
