@@ -100,10 +100,9 @@ export class NpcController {
   spawn(): void {
     // Resolve the home zone geometry. Fall back to the first zone if the id ever
     // changes in zones.ts so a typo degrades to "spawn somewhere valid", not a crash.
-    // F10 — home is always a BASE zone, but we resolve against the LIVE office (base +
-    // projects) so the same lookup serves moveToZone below (which may target a project room).
-    const zones = projectRegistry.zones();
-    this.home = zones.find((z) => z.id === this.config.homeZone) ?? zones[0];
+    // F10 — home is always a BASE zone, resolved via the registry's id→Zone lookup (the same
+    // resolver moveToZone/returnHome use). Fall back to the first live zone (lobby) on a typo.
+    this.home = projectRegistry.zone(this.config.homeZone) ?? projectRegistry.zones()[0];
 
     const npc = new Player();
     // Start at the zone centre, then wander from there.
@@ -166,8 +165,8 @@ export class NpcController {
    */
   moveToZone(zoneId: string): boolean {
     // F10 — resolve against the LIVE office so a worker can walk INTO a project room
-    // (its zone exists only at runtime); an unknown/archived id still returns false.
-    const dest = projectRegistry.zones().find((z) => z.id === zoneId);
+    // (its zone exists only at runtime); an unknown/archived id still returns undefined.
+    const dest = projectRegistry.zone(zoneId);
     if (!dest || !this.npc) return false;
     this.home = dest;
     this.pickNewTarget(); // aim at a point inside the new home zone; update() walks there
@@ -183,7 +182,7 @@ export class NpcController {
    * while avatars trundle back. (Found in the F4b E2E: a 2nd seed found 0 agents.)
    */
   returnHome(): void {
-    const origin = projectRegistry.zones().find((z) => z.id === this.config.homeZone) ?? this.home;
+    const origin = projectRegistry.zone(this.config.homeZone) ?? this.home;
     this.home = origin;
     if (this.npc) {
       this.npc.x = origin.x + origin.w / 2;

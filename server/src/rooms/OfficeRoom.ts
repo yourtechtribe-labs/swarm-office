@@ -3,7 +3,7 @@ import { Room, type Client } from 'colyseus';
 import { OfficeState } from './schema/OfficeState';
 import { Player } from './schema/Player';
 import { zoneAt } from './zones';
-import { projectRegistry, safeSlug } from './projects';
+import { projectRegistry, safeSlug, isProjectZone } from './projects';
 import { NpcController } from './NpcController';
 import { ConversationManager, type WorkspaceSnapshot } from './ConversationManager';
 import { makeWorkClient } from './workClient';
@@ -282,7 +282,7 @@ export class OfficeRoom extends Room<{ state: OfficeState }> {
       // Files are KEPT on disk (still at /ws/<id>/), only the room leaves the world.
       if (data?.kind === 'archive' && typeof data.name === 'string') {
         const raw = data.name.trim();
-        const id = raw.startsWith('proj-') ? raw : safeSlug(raw);
+        const id = isProjectZone(raw) ? raw : safeSlug(raw);
         const removed = id ? projectRegistry.archiveProject(id) : null;
         if (!removed) {
           this.serverLog('warn', `🏗️ PROJ: no hay ninguna sala "${raw}" que archivar (ignorado)`);
@@ -348,7 +348,7 @@ export class OfficeRoom extends Room<{ state: OfficeState }> {
    */
   private viewZone(client: Client): string {
     const zone = this.state.players.get(client.sessionId)?.zone ?? '';
-    const ownsWorkspace = zone === OFFICE_WORK_ZONE || zone.startsWith('proj-');
+    const ownsWorkspace = zone === OFFICE_WORK_ZONE || isProjectZone(zone);
     return ownsWorkspace ? zone : this.conversation.workspaceZone;
   }
 

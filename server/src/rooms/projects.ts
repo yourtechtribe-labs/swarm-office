@@ -43,6 +43,14 @@ export type OpenResult = { zone: Zone } | { error: string };
  *  common Spanish/Catalan accents so "Investigación" → "investigacion" (readable ids),
  *  collapse everything else to hyphens, trim, clamp to 24 chars, prefix `proj-`. Returns
  *  '' if nothing usable survives (caller rejects). */
+/** The one definition of "is this id a project room?" — the `proj-` prefix is the convention
+ *  safeSlug guarantees, so every "is it a project zone" test routes through here instead of
+ *  re-inlining the literal across files (OfficeRoom's viewZone + /archive). Pure + exported so
+ *  the server side has a single source; the client keeps its own copy (separate runtime). */
+export function isProjectZone(id: string): boolean {
+  return id.startsWith('proj-');
+}
+
 export function safeSlug(name: string): string {
   const folded = name
     .normalize('NFD')
@@ -95,6 +103,14 @@ export class ProjectRegistry {
     return this.liveIds.has(id);
   }
 
+  /** The live zone with this id, or undefined. The single id→Zone resolver: NpcController's
+   *  spawn/move/returnHome used to each re-inline `zones().find(z => z.id === …)`; they call
+   *  this instead, so live-zone lookup lives in the registry that owns the live set. Cheap now
+   *  that `live` is cached (a small linear scan over BASE_ZONES + open projects). */
+  zone(id: string): Zone | undefined {
+    return this.live.find((z) => z.id === id);
+  }
+
   /** The lowest free slot index in the project wing, or null if the office is full. Frees
    *  reopen: archiving slot 1 lets the next open reuse index 1 (not append past the cap). */
   private freeSlot(): number | null {
@@ -115,10 +131,9 @@ export class ProjectRegistry {
 
     const id = safeSlug(trimmed);
     if (!id) return { error: `nombre "${trimmed}" no produce un id válido (rechazado)` };
-    if (BASE_ZONES.some((z) => z.id === id.replace(/^proj-/, ''))) {
-      // Defensive: `proj-` prefix already prevents collision with base ids, but assert it.
-      return { error: `nombre colisiona con una zona base (rechazado)` };
-    }
+    // (No base-zone collision check needed: the `proj-` prefix makes a project id disjoint
+    //  from every base zone id by construction — `proj-desks` is not `desks`. The duplicate-id
+    //  check below + the slug guard above cover the only real cases.)
     if (this.projects.some((p) => p.zone.id === id)) {
       return { error: `ya existe una sala "${id}" (rechazado)` };
     }
