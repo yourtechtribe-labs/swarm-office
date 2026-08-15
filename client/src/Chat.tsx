@@ -102,6 +102,14 @@ export function Chat() {
       EventBus.emit('agent-command', { kind: 'stop' });
       return;
     }
+    // F9 — '/auto on|off' hands the office the keys (autonomous rounds) or takes them
+    // back. Parsed here like /seed; the server is the validation + safety boundary
+    // (it refuses 'on' without a gateway and owns the cooldown/cap rails).
+    const auto = text.match(/^\/auto\s+(on|off)$/i);
+    if (auto) {
+      EventBus.emit('agent-command', { kind: 'auto', on: auto[1].toLowerCase() === 'on' });
+      return;
+    }
     const seed = text.match(/^\/seed\s+(.+)$/i);
     if (seed) {
       EventBus.emit('agent-command', { kind: 'seed', topic: seed[1].trim() });

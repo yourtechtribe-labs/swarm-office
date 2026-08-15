@@ -72,9 +72,12 @@ export class OfficeScene extends Scene {
   private localStream?: MediaStream;
   /** True after the user joined voice (unlocks mic capture + audio autoplay). */
   private hasJoinedVoice = false;
-  /** F8 — one PC per zone (position + which zone's workspace it opens), built when the
-   *  zone geometry arrives. Data-driven from ZONES: a new zone gets a PC for free. */
-  private pcs: { zoneId: string; x: number; y: number }[] = [];
+  /** F8/F9 — the office's PC workstations, straight from zone DATA (z.pcs — the server
+   *  decides placement: several at the desks, one in the meeting room, none in the
+   *  kitchen). Every PC opens the OFFICE's shared repo (workZone), like a shared drive. */
+  private pcs: { x: number; y: number }[] = [];
+  /** F9 — which zone's workspace is the office repo (pushed via 'office-config'). */
+  private workZone = 'desks';
   /** F8 — the floating "E — usar el PC" affordance; ONE text object repositioned over
    *  whichever PC is in range (only one can be, radii don't overlap), hidden otherwise. */
   private pcHint?: GameObjects.Text;
@@ -181,6 +184,11 @@ export class OfficeScene extends Scene {
       if (focused) kb.disableGlobalCapture();
       else kb.enableGlobalCapture();
       if (focused) this.player.setVelocity(0);
+      // F9 polish (found in the F8 E2E): letters typed into chat leave a STALE keydown
+      // edge on the Key objects (the manager saw the physical keydown even while the
+      // plugin was disabled). On blur, JustDown(keyE) would then fire once from an "e"
+      // typed as TEXT and pop the PC open. reset() clears isDown + the edge flags.
+      if (!focused) this.keyE.reset();
     };
     // VOICE JOIN (F1b): the "Join voice" gesture from React. getUserMedia here is
     // what unlocks BOTH mic capture and audio autoplay (browsers require a user
@@ -231,6 +239,11 @@ export class OfficeScene extends Scene {
     // same call stack as the join-resolve wins the race against that in-flight
     // message (the message is still travelling over the wire while this runs).
     room.onMessage('zones', (zones: ZoneView[]) => this.renderZones(zones));
+    // F9 — the office's config (which zone is the shared repo). Same race note as
+    // 'zones': registered synchronously so the in-flight join push can't be missed.
+    room.onMessage('office-config', (cfg: { workZone: string }) => {
+      this.workZone = cfg.workZone || 'desks';
+    });
 
     // Server → React: a chat line arrived (transient broadcast, not state). Relay
     // it onto the bus, marking our own lines (echoed back to us) by comparing the
@@ -353,15 +366,14 @@ export class OfficeScene extends Scene {
         .text(z.x + 10, z.y + 8, z.name, { fontSize: '20px', color: '#e6edf3' })
         .setDepth(2);
 
-      // F8 — this zone's PC: a piece of furniture in the world. Placed in the zone's
-      // top-RIGHT corner (the name label owns the top-left) with an inset that keeps it
-      // clearly inside the rect — which matters beyond looks: to press E you must stand
-      // next to it, i.e. INSIDE the zone, which is exactly the zone the server resolves
-      // for ws-list/ws-read (the existing proxy needs no new "which zone" message).
-      const pcX = z.x + z.w - 36;
-      const pcY = z.y + 40;
-      this.add.text(pcX, pcY, '🖥️', { fontSize: '28px' }).setOrigin(0.5).setDepth(2);
-      this.pcs.push({ zoneId: z.id, x: pcX, y: pcY });
+      // F9 — this zone's PC workstations come as DATA from the server (z.pcs): a real
+      // office doesn't have a computer in the kitchen, and the desks have a row of them.
+      // Every PC is a window onto the SAME office repo (workZone), so placement is pure
+      // world-building — no per-PC wiring.
+      for (const pc of z.pcs ?? []) {
+        this.add.text(pc.x, pc.y, '🖥️', { fontSize: '28px' }).setOrigin(0.5).setDepth(2);
+        this.pcs.push({ x: pc.x, y: pc.y });
+      }
     }
 
     // The one floating affordance, created lazily with the first zones push and
@@ -516,7 +528,9 @@ export class OfficeScene extends Scene {
       else this.pcHint.setVisible(false);
     }
     if (near && !typing && Input.Keyboard.JustDown(this.keyE)) {
-      EventBus.emit('pc-open', { zone: near.zoneId });
+      // F9 — every PC opens the office's shared repo (workZone), not "its" zone: one
+      // team, one drive; the popup + iframe URL key off this.
+      EventBus.emit('pc-open', { zone: this.workZone });
     }
   }
 }

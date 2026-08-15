@@ -30,13 +30,35 @@ export type Zone = {
   h: number;
   /** Render tint (hex) — used by the client only. */
   color: number;
+  /** F9 — this zone's PC workstations (world coords), rendered by the client and usable
+   *  with E. DATA, like everything about zones: a real office doesn't have a computer in
+   *  the kitchen — placement is a per-zone decision, not a rule in code. Every PC opens
+   *  the OFFICE repo (the work zone's workspace) — a shared drive, not per-machine disks. */
+  pcs: { x: number; y: number }[];
 };
 
 export const ZONES: Zone[] = [
-  { id: 'lobby', name: 'Lobby', x: 650, y: 450, w: 300, h: 300, color: 0x4fd1c5 },
-  { id: 'meeting', name: 'Meeting Room', x: 150, y: 150, w: 450, h: 300, color: 0xf6ad55 },
-  { id: 'kitchen', name: 'Kitchen', x: 1050, y: 150, w: 400, h: 300, color: 0xfc8181 },
-  { id: 'desks', name: 'Desks', x: 400, y: 850, w: 800, h: 300, color: 0x9f7aea },
+  // Lobby = the social hub where humans spawn and rounds get seeded — no computers.
+  { id: 'lobby', name: 'Lobby', x: 650, y: 450, w: 300, h: 300, color: 0x4fd1c5, pcs: [] },
+  // Meeting Room = where ideas are discussed; ONE shared screen for showing things.
+  {
+    id: 'meeting', name: 'Meeting Room', x: 150, y: 150, w: 450, h: 300, color: 0xf6ad55,
+    pcs: [{ x: 560, y: 200 }],
+  },
+  // Kitchen = coffee. Deliberately computer-free (the point of a kitchen).
+  { id: 'kitchen', name: 'Kitchen', x: 1050, y: 150, w: 400, h: 300, color: 0xfc8181, pcs: [] },
+  // Desks = THE workplace: a row of four workstations. This is also the office's WORK
+  // ZONE (see workspacePaths/OFFICE_WORK_ZONE): agents walk here for do_work turns and
+  // the shared repo everyone browses is this zone's workspace.
+  {
+    id: 'desks', name: 'Desks', x: 400, y: 850, w: 800, h: 300, color: 0x9f7aea,
+    pcs: [
+      { x: 520, y: 950 },
+      { x: 720, y: 950 },
+      { x: 920, y: 950 },
+      { x: 1120, y: 950 },
+    ],
+  },
 ];
 
 /**

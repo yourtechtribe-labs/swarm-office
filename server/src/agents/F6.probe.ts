@@ -81,8 +81,10 @@ async function scenarioWorkspaceChanged(): Promise<void> {
   cm.seed('lobby', 'haz algo en el workspace', 'Albert');
   await cm.settled();
   assert(fired.length >= 1, 'onWorkspaceChanged fires after a work turn (drives the live refresh)');
-  assert(fired[0] === 'lobby', 'it reports the round zone');
-  console.log('  ✓ onWorkspaceChanged: a do_work turn pushes a refresh signal for its zone');
+  // F9: work writes to the OFFICE repo (the work zone's workspace, default 'desks'), so
+  // the refresh signal reports THAT zone — the round's own zone no longer holds artifacts.
+  assert(fired[0] === 'desks', 'it reports the office work zone');
+  console.log('  ✓ onWorkspaceChanged: a do_work turn pushes a refresh signal for the office repo');
 }
 
 async function main(): Promise<void> {

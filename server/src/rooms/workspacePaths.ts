@@ -32,3 +32,9 @@ export const workWsRoot: string =
 export function zoneWorkspace(zone: string): string {
   return path.join(workWsRoot, zone || 'lobby');
 }
+
+/** F9 — THE OFFICE'S work zone: the one zone whose workspace is the office's shared repo.
+ *  Agents physically walk here for do_work turns, all work is written here, and every PC /
+ *  explorer view opens this repo (a shared drive, not per-machine disks). Per-zone
+ *  workspaces remain available through zoneWorkspace() for a future multi-team feature. */
+export const OFFICE_WORK_ZONE: string = process.env.OFFICE_WORK_ZONE?.trim() || 'desks';
